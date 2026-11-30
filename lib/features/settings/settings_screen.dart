@@ -20,7 +20,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   bool _offlineDownloading = false;
   double _offlineProgress = 0;
-  String _appVersion = '1.0.0';
+  String _appVersion = '…';
 
   @override
   void initState() {
@@ -28,8 +28,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _loadVersion();
   }
 
-  /// Reads the real packaged version (e.g. "1.0.0" from pubspec), falling
-  /// back to a literal only if the platform plugin is unavailable.
+  /// Reads the version from the package metadata (pubspec), never from a
+  /// hardcoded literal. The ellipsis is only a placeholder while the platform
+  /// plugin loads.
   Future<void> _loadVersion() async {
     try {
       final info = await PackageInfo.fromPlatform();

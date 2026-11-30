@@ -30,7 +30,8 @@ A **stage** is a specific, physical matatu boarding/alighting point. Every stage
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `stage_id` | string | yes | See §4 |
-| `stage_name` | string | yes | |
+| `stage_name` | string | yes | Canonical short name; kept as the identity/search key even when abbreviated |
+| `full_name` | string | no | Rider-facing expansion of an abbreviated `stage_name` (e.g. `S.K.A.` → `Landimawe Stage`). Display-only; when absent, `StageInstructionText` expands known abbreviations and otherwise falls back to `stage_name`. |
 | `place_id` | string | no | Links to the parent place/area if one exists; null is valid (a stage can exist without a named parent area being modeled yet) |
 | `aliases` | string[] | no | |
 | `latitude` / `longitude` | double | yes | |
@@ -227,10 +228,12 @@ FIRESTORE   LOCAL JSON (bundled)
    (places / stages / routes / route_stops / fare_estimates)
         │
         ▼
-   Route Engine  →  Mapbox (walking/visual only)  →  User
+   Route Engine  →  Mapbox (walking + driving geometry / visual only)  →  User
 ```
 
 This is unchanged from the original reviewed proposal — it was correct — formalized here with the validation step made explicit as a required gate, not an optional nicety, and with the GTFS import's proven dedup/validation logic (§7) as the concrete mechanism behind "Validation Pass," rather than a vague manual step.
+
+**Revision (travel-mode selector):** Mapbox remains visual/geometry-only and never decides which matatu to board. Its walking profile supplies every pedestrian leg and the Walk option; its driving profile supplies the Car option; the Matatu option still comes from the NaVi stage/route graph. Fares stay Matatu-only.
 
 ---
 

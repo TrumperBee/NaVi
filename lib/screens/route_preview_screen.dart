@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../design/navi_marker_theme.dart';
 import '../models/active_journey.dart';
+import '../models/route_option.dart';
 import '../models/transport_models.dart';
+import '../models/travel_mode.dart';
 import '../services/stage_route_summary.dart';
 import '../widgets/pre_trip_card.dart' show PreTripExtras;
 import '../widgets/route_preview/route_preview_chrome.dart';
@@ -28,6 +30,9 @@ class RoutePreviewScreen extends StatefulWidget {
   final StageModel? stage;
   final List<StageRouteSummary> stageRoutes;
   final String destinationLabel;
+  final TravelMode selectedTravelMode;
+  final Map<TravelMode, RouteOption> routeOptions;
+  final ValueChanged<TravelMode>? onTravelModeChanged;
   final bool loading;
   final bool error;
   final VoidCallback onBack;
@@ -49,6 +54,9 @@ class RoutePreviewScreen extends StatefulWidget {
     this.stage,
     this.stageRoutes = const [],
     required this.destinationLabel,
+    this.selectedTravelMode = TravelMode.matatu,
+    this.routeOptions = const <TravelMode, RouteOption>{},
+    this.onTravelModeChanged,
     this.loading = false,
     this.error = false,
     required this.onBack,
@@ -66,12 +74,20 @@ class RoutePreviewScreen extends StatefulWidget {
   static const double minExtent = 0.28;
 
   /// The height the sheet opens at so the "Start Journey" button is fully
-  /// visible on both 360×640 and 412×915 phones.
+  /// visible on both 360×640 and 412×915 phones. Destination previews reserve
+  /// another ~76dp for the Matatu/Walk/Car selector.
   static const double initialExtentTargetPx = 380;
+  static const double modeSelectorExtentTargetPx = 456;
 
-  static double initialExtentFor(Size size) {
+  static double initialExtentFor(
+    Size size, {
+    bool showTravelModeSelector = false,
+  }) {
     if (size.height <= 0) return minExtent;
-    return (initialExtentTargetPx / size.height)
+    final targetPx = showTravelModeSelector
+        ? modeSelectorExtentTargetPx
+        : initialExtentTargetPx;
+    return (targetPx / size.height)
         .clamp(minExtent, maxExtent)
         .toDouble();
   }
@@ -91,11 +107,23 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
     super.dispose();
   }
 
-  double _currentExtent(Size size) =>
-      _extent ?? RoutePreviewScreen.initialExtentFor(size);
+  double _currentExtent(Size size, {required bool showModeSelector}) =>
+      _extent ??
+      RoutePreviewScreen.initialExtentFor(
+        size,
+        showTravelModeSelector: showModeSelector,
+      );
 
   void _onExtentChanged(double extent) {
-    if ((_currentExtent(MediaQuery.sizeOf(context)) - extent).abs() < 0.005) {
+    final showModeSelector = widget.mode == RoutePreviewMode.destination &&
+        widget.onTravelModeChanged != null;
+    if ((_currentExtent(
+              MediaQuery.sizeOf(context),
+              showModeSelector: showModeSelector,
+            ) -
+            extent)
+        .abs() <
+        0.005) {
       return;
     }
     setState(() => _extent = extent);
@@ -120,9 +148,13 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
     // images use the matching white / dark-grey label chip.
     NaviMarkerTheme.isDark = Theme.of(context).brightness == Brightness.dark;
     final size = MediaQuery.sizeOf(context);
-    final initialExtent = RoutePreviewScreen.initialExtentFor(size);
-    final extent = _currentExtent(size);
     final stageMode = widget.mode == RoutePreviewMode.stage;
+    final showModeSelector = !stageMode && widget.onTravelModeChanged != null;
+    final initialExtent = RoutePreviewScreen.initialExtentFor(
+      size,
+      showTravelModeSelector: showModeSelector,
+    );
+    final extent = _currentExtent(size, showModeSelector: showModeSelector);
     final label = stageMode
         ? (widget.stage?.name ?? widget.destinationLabel)
         : widget.destinationLabel;
@@ -140,6 +172,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
 
     final alternatives = <RoutePreviewAlternative>[
       if (widget.mode == RoutePreviewMode.destination &&
+          widget.selectedTravelMode == TravelMode.matatu &&
           widget.pathOptions.length > 1)
         for (final option in widget.pathOptions)
           if (!identical(option, widget.selectedPath))
@@ -188,6 +221,11 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
               destinationLabel: label,
               stageName: widget.stage?.name,
               stageRoutes: widget.stageRoutes,
+              selectedTravelMode: widget.selectedTravelMode,
+              routeOptions: widget.routeOptions,
+              onTravelModeChanged: widget.mode == RoutePreviewMode.destination
+                  ? widget.onTravelModeChanged
+                  : null,
               loading: showSkeleton,
               error: widget.error,
               scrollController: scrollController,

@@ -94,7 +94,7 @@ class _JourneyHeader extends StatelessWidget {
                 if (journey.currentPhase != JourneyPhase.journeyComplete &&
                     journey.currentPhase != JourneyPhase.beforeTravel)
                   Text(
-                    '${journey.routeNumber} · ${journey.fromStageName} → ${journey.toStageName}',
+                    '${journey.routeNumber} · ${journey.fromStageDisplayName} → ${journey.toStageDisplayName}',
                     style: TextStyle(
                       fontSize: largeText ? 14 : 12,
                       color: Colors.grey[600],
@@ -266,7 +266,7 @@ class _WalkingToStageContent extends StatelessWidget {
             Icon(Icons.directions_walk, color: Colors.blue, size: journey.largeText ? 32 : 28),
             const SizedBox(width: 8),
             Text(
-              'Walk to ${journey.fromStageName}',
+              'Walk to ${journey.fromStageDisplayName}',
               style: TextStyle(
                 fontSize: journey.largeText ? 20 : 18,
                 fontWeight: FontWeight.bold,
@@ -276,7 +276,7 @@ class _WalkingToStageContent extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          'Head to ${journey.fromStageName} to board Route ${journey.routeNumber}.',
+          'Head to ${journey.fromStageDisplayName} to board Route ${journey.routeNumber}.',
           style: TextStyle(
             fontSize: journey.largeText ? 16 : 14,
             color: Colors.grey[700],
@@ -335,7 +335,7 @@ class _WaitingContent extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    journey.routeName.isNotEmpty ? journey.routeName : 'At ${journey.fromStageName}',
+                    journey.routeName.isNotEmpty ? journey.routeName : 'At ${journey.fromStageDisplayName}',
                     style: TextStyle(
                       fontSize: journey.largeText ? 16 : 14,
                       color: Colors.grey[600],
@@ -422,7 +422,7 @@ class _RidingContent extends StatelessWidget {
             Expanded(
               child: _RidingStat(
                 icon: Icons.flag,
-                value: journey.toStageName,
+                value: journey.toStageDisplayName,
                 label: 'Alight at',
                 largeText: journey.largeText,
               ),
@@ -470,7 +470,7 @@ class _ApproachingContent extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Get ready to alight at ${journey.toStageName}',
+            'Get ready to alight at ${journey.toStageDisplayName}',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: journey.largeText ? 18 : 16,
@@ -527,7 +527,7 @@ class _AlightingContent extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            '${journey.toStageName}',
+            journey.toStageDisplayName,
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: journey.largeText ? 20 : 18,
@@ -565,7 +565,7 @@ class _FinalWalkingContent extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          'You have alighted at ${journey.toStageName}. Walk to your final destination.',
+          'You have alighted at ${journey.toStageDisplayName}. Walk to your final destination.',
           style: TextStyle(
             fontSize: journey.largeText ? 16 : 14,
             color: Colors.grey[700],

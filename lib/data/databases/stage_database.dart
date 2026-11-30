@@ -182,6 +182,7 @@ class StageDatabase {
         county: 'Nairobi',
         routesServed: s.routes,
         popularityScore: (s.totalReports ?? 0).toDouble(),
+        fullName: s.fullName,
       )).toList();
       _indexLoaded = true;
       return;
@@ -198,6 +199,7 @@ class StageDatabase {
       county: 'Nairobi',
       routesServed: s.routes,
       popularityScore: (s.totalReports ?? 0).toDouble(),
+      fullName: s.fullName,
     )).toList();
     _indexLoaded = true;
   }

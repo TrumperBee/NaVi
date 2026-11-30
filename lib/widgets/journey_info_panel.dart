@@ -68,6 +68,7 @@ class JourneyInfoPanel extends StatelessWidget {
       }
       return text;
     }
+    if (segment.mode == SegmentMode.car) return plainSegmentLabel(segment);
     return _plainWalkText(segment.label);
   }
 
@@ -230,14 +231,15 @@ class JourneyInfoPanel extends StatelessWidget {
     }
 
     return _StepCard(
-      leading: segment.mode == SegmentMode.walk
-          ? const Icon(Icons.directions_walk,
-              size: 32, color: NaviColors.transitGreen)
-          : Icon(
-              Icons.directions_bus,
-              size: 32,
-              color: _modeIconColor(segment, isDark),
-            ),
+      leading: Icon(
+        switch (segment.mode) {
+          SegmentMode.walk => Icons.directions_walk,
+          SegmentMode.car => Icons.directions_car,
+          SegmentMode.matatu => Icons.directions_bus,
+        },
+        size: 32,
+        color: _modeIconColor(segment, isDark),
+      ),
       title: plainStepText(segment),
       subtitle: _stepContextLine(segment),
       trailing: segment.mode == SegmentMode.matatu && segment.routeNumber != null
@@ -251,6 +253,8 @@ class JourneyInfoPanel extends StatelessWidget {
     switch (segment.mode) {
       case SegmentMode.walk:
         return 'Continue on foot';
+      case SegmentMode.car:
+        return 'Car · road route';
       case SegmentMode.matatu:
         return 'Matatu · public service vehicle';
     }
@@ -389,7 +393,7 @@ class JourneyInfoPanel extends StatelessWidget {
     final id = segment.toStageId;
     if (id != null && id.isNotEmpty) {
       for (final stage in stages) {
-        if (stage.id == id) return stage.name;
+        if (stage.id == id) return stage.displayName;
       }
     }
     const marker = ' to ';
@@ -549,9 +553,11 @@ class _UpcomingStepRow extends StatelessWidget {
     return Row(
       children: [
         Icon(
-          mode == SegmentMode.walk
-              ? Icons.directions_walk
-              : Icons.directions_bus,
+          switch (mode) {
+            SegmentMode.walk => Icons.directions_walk,
+            SegmentMode.car => Icons.directions_car,
+            SegmentMode.matatu => Icons.directions_bus,
+          },
           size: 18,
           color: muted,
         ),

@@ -243,6 +243,8 @@ class NavTimelineRow extends StatelessWidget {
     switch (step.kind) {
       case NavTimelineKind.walk:
         return Icons.directions_walk;
+      case NavTimelineKind.drive:
+        return Icons.directions_car;
       case NavTimelineKind.board:
         return Icons.directions_bus;
       case NavTimelineKind.alight:

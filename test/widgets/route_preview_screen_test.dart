@@ -4,8 +4,10 @@ import 'package:latlong2/latlong.dart' hide DistanceCalculator;
 import 'package:navi_app/design/navi_marker_theme.dart';
 import 'package:navi_app/models/active_journey.dart';
 import 'package:navi_app/models/fare_estimate.dart';
+import 'package:navi_app/models/route_option.dart';
 import 'package:navi_app/models/route_segment.dart';
 import 'package:navi_app/models/transport_models.dart';
+import 'package:navi_app/models/travel_mode.dart';
 import 'package:navi_app/screens/route_preview_screen.dart';
 import 'package:navi_app/services/stage_route_summary.dart';
 import 'package:navi_app/widgets/pre_trip_card.dart' show PreTripExtras;
@@ -60,6 +62,27 @@ ActiveJourney _walkJourney() => ActiveJourney(segments: [
       _walk('Walk to Makadara Stage', _origin, _boarding),
     ]);
 
+ActiveJourney _carJourney() => ActiveJourney(segments: [
+      RouteSegment.car(
+        label: 'Drive to Utawala',
+        coordinates: const [_origin, _destination],
+        startPoint: _origin,
+        endPoint: _destination,
+        distanceMeters: 4200,
+        estimatedDuration: const Duration(minutes: 12),
+      ),
+    ]);
+
+Map<TravelMode, RouteOption> _routeOptions({TravelMode selected = TravelMode.matatu}) {
+  return {
+    for (final mode in TravelMode.values)
+      mode: RouteOption(
+        mode: mode,
+        journey: mode == TravelMode.car ? _carJourney() : _rideJourney(),
+      ),
+  };
+}
+
 PathOption _option({
   required List<String> routeNumbers,
   required int totalTime,
@@ -109,6 +132,9 @@ RoutePreviewScreen _screen({
   StageModel? stage,
   List<StageRouteSummary> stageRoutes = const [],
   PreTripExtras? extras = _extras,
+  TravelMode selectedTravelMode = TravelMode.matatu,
+  Map<TravelMode, RouteOption> routeOptions = const {},
+  ValueChanged<TravelMode>? onTravelModeChanged,
   VoidCallback? onStartJourney,
   ValueChanged<PathOption>? onSelectOption,
 }) {
@@ -126,6 +152,9 @@ RoutePreviewScreen _screen({
     stage: stage,
     stageRoutes: stageRoutes,
     destinationLabel: stage?.name ?? 'Utawala',
+    selectedTravelMode: selectedTravelMode,
+    routeOptions: routeOptions,
+    onTravelModeChanged: onTravelModeChanged,
     onBack: () {},
     onStartJourney: onStartJourney ?? () {},
     onSelectOption: onSelectOption ?? (_) {},
@@ -183,6 +212,52 @@ void main() {
     await tester.tap(cta);
     await tester.pump();
     expect(started, isTrue);
+  });
+
+  testWidgets('destination mode: mode selector keeps the CTA visible at 360x640',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final option = _option(
+      routeNumbers: const ['34'],
+      totalTime: 1740,
+      totalFare: 60,
+      description: 'Makadara Stage → Utawala',
+    );
+    TravelMode? picked;
+
+    await tester.pumpWidget(_wrap(_screen(
+      mode: RoutePreviewMode.destination,
+      journey: _rideJourney(),
+      selectedPath: option,
+      pathOptions: [option, _option(
+        routeNumbers: const ['58'],
+        totalTime: 2160,
+        totalFare: 70,
+        description: 'Makadara Stage → Utawala via 58',
+      )],
+      routeOptions: _routeOptions(),
+      onTravelModeChanged: (mode) => picked = mode,
+    )));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('travelModeSelector')), findsOneWidget);
+    for (final mode in TravelMode.values) {
+      expect(find.byKey(Key('travelModeChip_${mode.storageName}')),
+          findsOneWidget);
+    }
+
+    // The selector adds a row, but the primary action must still be on screen.
+    final cta = find.byKey(const Key('startJourneyButton'));
+    expect(cta, findsOneWidget);
+    expect(tester.getBottomLeft(cta).dy, lessThanOrEqualTo(640));
+
+    await tester.tap(find.byKey(const Key('travelModeChip_car')));
+    await tester.pump();
+    expect(picked, TravelMode.car);
   });
 
   testWidgets('destination mode: an approximate walk shows the small note',
@@ -276,6 +351,43 @@ void main() {
     await tester.tap(find.text('Route 58'));
     await tester.pump();
     expect(identical(selected, alternative), isTrue);
+  });
+
+  testWidgets('destination mode: Car hides matatu alternatives and fare',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final primary = _option(
+      routeNumbers: const ['34'],
+      totalTime: 1740,
+      totalFare: 60,
+      description: 'Makadara Stage → Utawala',
+    );
+    final alternative = _option(
+      routeNumbers: const ['58'],
+      totalTime: 2160,
+      totalFare: 70,
+      description: 'Makadara Stage → Utawala via 58',
+    );
+
+    await tester.pumpWidget(_wrap(_screen(
+      mode: RoutePreviewMode.destination,
+      journey: _carJourney(),
+      selectedPath: primary,
+      pathOptions: [primary, alternative],
+      selectedTravelMode: TravelMode.car,
+      routeOptions: _routeOptions(selected: TravelMode.car),
+      onTravelModeChanged: (_) {},
+    )));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Driving'), findsWidgets);
+    expect(find.text('Drive to Utawala'), findsOneWidget);
+    expect(find.text('Other Routes'), findsNothing);
+    expect(find.textContaining('KSh'), findsNothing);
   });
 
   testWidgets('stage mode: walk to the stage and list its routes',

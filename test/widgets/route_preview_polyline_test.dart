@@ -26,6 +26,15 @@ RouteSegment _ride() => RouteSegment.matatu(
       endPoint: _alight,
     );
 
+RouteSegment _car() => RouteSegment.car(
+      label: 'Drive to Utawala',
+      coordinates: const [_origin, _alight],
+      startPoint: _origin,
+      endPoint: _alight,
+      distanceMeters: 2100,
+      estimatedDuration: const Duration(minutes: 7),
+    );
+
 void main() {
   test('no line until real segments exist', () {
     expect(
@@ -64,16 +73,29 @@ void main() {
 
   });
 
-  test('dark mode uses the night blue with a near-black casing', () {
+  test('a Car leg uses the same solid road-line style as a ride', () {
+    final options = RoutePreviewPolyline.build(
+      ActiveJourney(segments: [_car()]),
+    );
+
+    expect(options, hasLength(1));
+    expect(options.single.lineColor, NaviColors.routeBlue.toARGB32());
+    expect(options.single.lineWidth, 7.0);
+    expect(options.single.lineBorderColor, NaviColors.routeCasingLight.toARGB32());
+    expect(options.single.lineBorderWidth, 4.0);
+    expect(options.single.lineJoin, LineJoin.ROUND);
+  });
+
+  test('dark mode lifts the blue but keeps the same white casing', () {
     final options = RoutePreviewPolyline.build(
       ActiveJourney(segments: [_ride()]),
       isDark: true,
     );
     expect(options.single.lineColor, NaviColors.routeBlueDark.toARGB32());
-    expect(NaviColors.routeBlueDark, const Color(0xFF4C8DF6));
+    expect(NaviColors.routeBlueDark, const Color(0xFF4D94FF));
     expect(options.single.lineBorderColor,
         NaviColors.routeCasingDark.toARGB32());
-    expect(NaviColors.routeCasingDark, const Color(0xFF12161C));
+    expect(NaviColors.routeCasingDark, const Color(0xFFFFFFFF));
     expect(options.single.lineBorderWidth, 4.0);
   });
 

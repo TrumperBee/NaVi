@@ -8,13 +8,13 @@ class FareCalculatorService {
   static const double _baseWalkSpeed = 5.0; // km/h
 
   static FareEstimate calculateFare(RouteSegment segment, {DateTime? atTime}) {
-    if (segment.mode == SegmentMode.walk) {
-      return FareEstimate.walking(
-        timeOfDay: FareMatrix.getTimeOfDay(atTime ?? DateTime.now()),
-      );
+    final timeOfDay = FareMatrix.getTimeOfDay(atTime ?? DateTime.now());
+    // HARD RULE: only a Matatu leg has a fare. Walk and Car are both zero-fare
+    // modes, even though only one of them is actually on foot.
+    if (segment.mode == SegmentMode.walk || segment.mode == SegmentMode.car) {
+      return FareEstimate.walking(timeOfDay: timeOfDay);
     }
 
-    final timeOfDay = FareMatrix.getTimeOfDay(atTime ?? DateTime.now());
     final tier = _getCorridorTier(segment.routeNumber ?? '');
 
     // §1.6 resolution order (override layer): a VERIFIED contributor-reported
@@ -38,7 +38,7 @@ class FareCalculatorService {
 
     var roundedFare = FareMatrix.roundToStandardDenomination(baseFare);
 
-    // HARD RULE: a matatu leg is never free. Walking is the only free mode.
+    // HARD RULE: a matatu leg is never free. Walk and Car are the free modes.
     // If the bracket ever produced a zero (or a faulty range did), fall back
     // to the minimum standard fare for the tier so a "free matatu ride" can
     // never be shown to the user.

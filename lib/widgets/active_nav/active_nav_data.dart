@@ -12,7 +12,7 @@ import '../pre_trip_card.dart' show PreTripExtras;
 import 'active_nav_theme.dart';
 
 /// What the floating instruction banner is describing.
-enum NavBannerKind { walk, ride, arrived }
+enum NavBannerKind { walk, drive, ride, arrived }
 
 /// One resolved instruction-banner state.
 ///
@@ -40,7 +40,7 @@ class NavBannerContent {
 }
 
 /// Which timeline row a step represents.
-enum NavTimelineKind { walk, board, alight }
+enum NavTimelineKind { walk, drive, board, alight }
 
 /// Progress of a timeline step relative to the live position.
 enum NavStepState { completed, current, upcoming }
@@ -136,6 +136,7 @@ class ActiveNavData {
       final route = (segment.routeNumber ?? '').trim();
       return route.isEmpty ? 'Matatu' : 'Route $route';
     }
+    if (segment.mode == SegmentMode.car) return 'Driving';
     return 'Walking';
   }
 
@@ -144,9 +145,11 @@ class ActiveNavData {
     if (journey.isComplete) return null;
     final segment = journey.currentSegment;
     if (segment == null) return null;
-    final target = segment.mode == SegmentMode.matatu
-        ? _alightStageName(segment)
-        : _walkTarget(segment);
+    final target = switch (segment.mode) {
+      SegmentMode.matatu => _alightStageName(segment),
+      SegmentMode.car => _labelTarget(segment.label),
+      SegmentMode.walk => _walkTarget(segment),
+    };
     if (target == null || target.isEmpty) return null;
     return 'To $target';
   }
@@ -175,6 +178,16 @@ class ActiveNavData {
         trailing: stops != null
             ? (stops == 1 ? '1 stop' : '$stops stops')
             : _distanceLabel(_distanceToSegmentEnd(segment)),
+      );
+    }
+
+    if (segment.mode == SegmentMode.car) {
+      return NavBannerContent(
+        kind: NavBannerKind.drive,
+        icon: Icons.directions_car,
+        title: JourneyInfoPanel.plainStepText(segment),
+        subtitle: _nextActionSubtitle(segment),
+        trailing: _distanceLabel(_distanceToSegmentEnd(segment)),
       );
     }
 
@@ -256,7 +269,15 @@ class ActiveNavData {
             )
           : full;
 
-      if (segment.mode == SegmentMode.matatu) {
+      if (segment.mode == SegmentMode.car) {
+        steps.add(NavTimelineStep(
+          segmentIndex: i,
+          kind: NavTimelineKind.drive,
+          state: state,
+          title: JourneyInfoPanel.plainStepText(segment),
+          eta: isDone ? null : now.add(cursor + left),
+        ));
+      } else if (segment.mode == SegmentMode.matatu) {
         final route = (segment.routeNumber ?? '').trim();
         final boarding = _stageName(segment.fromStageId);
         final alight = _alightStageName(segment);
@@ -338,7 +359,7 @@ class ActiveNavData {
     return null;
   }
 
-  String? _stageName(String? id) => _stage(id)?.name;
+  String? _stageName(String? id) => _stage(id)?.displayName;
 
   /// The alighting stage's real name: id lookup first, then the segment
   /// label's "to …" tail (guarded against raw coordinates).

@@ -1,4 +1,5 @@
 import 'package:latlong2/latlong.dart';
+import 'package:navi_app/utils/stage_instruction_text.dart';
 
 class StageData {
   final String id;
@@ -10,6 +11,10 @@ class StageData {
   final String? area;
   final List<String>? saccos;
   final double? averageFare;
+
+  /// Canonical rider-facing stage name. Null when the source only knows a
+  /// short name; [displayName] then expands abbreviations via the shared map.
+  final String? fullName;
 
   /// Optional link to a named place (spec §1.2). Most seed/imported stops
   /// have no place; only unambiguous near-name + proximity matches get one.
@@ -25,10 +30,18 @@ class StageData {
     this.area,
     this.saccos,
     this.averageFare,
+    this.fullName,
     this.placeId,
   });
 
   LatLng get location => LatLng(lat, lng);
+
+  /// Display-only stage name. Routing and identity keep using [name].
+  String get displayName =>
+      StageInstructionText.stageName(name, fullName: fullName);
+
+  /// Display-only corridor label for the id carried by the stage.
+  String get displayCorridor => StageInstructionText.corridor(corridorId);
 }
 
 const List<StageData> nairobiStages = [
@@ -102,6 +115,7 @@ const List<StageData> nairobiStages = [
   StageData(
     id: 'otc',
     name: 'OTC Bus Stop',
+    fullName: 'Overseas Trading Company Stage',
     lat: -1.2825,
     lng: 36.8150,
     corridorId: 'cbd',
@@ -341,6 +355,7 @@ const List<StageData> nairobiStages = [
   StageData(
     id: 'airport',
     name: 'JKIA Airport Stage',
+    fullName: 'Jomo Kenyatta International Airport',
     lat: -1.3400,
     lng: 36.8700,
     corridorId: 'mombasa_road',
@@ -422,6 +437,7 @@ const List<StageData> nairobiStages = [
   StageData(
     id: 'otc',
     name: 'OTC Stage',
+    fullName: 'Overseas Trading Company Stage',
     lat: -1.2800,
     lng: 36.8133,
     corridorId: 'waiyaki_way',
@@ -545,6 +561,7 @@ const List<StageData> nairobiStages = [
   StageData(
     id: 'trm',
     name: 'TRM Stage',
+    fullName: 'Two Rivers Mall',
     lat: -1.2540,
     lng: 36.8460,
     corridorId: 'thika_road',
@@ -714,6 +731,7 @@ const List<StageData> nairobiStages = [
   StageData(
     id: 'kws_hq',
     name: 'KWS Headquarters Stage',
+    fullName: 'Kenya Wildlife Service Headquarters',
     lat: -1.3250,
     lng: 36.7590,
     corridorId: 'langata_road',

@@ -8,6 +8,7 @@ import 'package:navi_app/models/journey_record.dart';
 import 'package:navi_app/models/proximity_threshold.dart';
 import 'package:navi_app/models/route_segment.dart';
 import 'package:navi_app/models/search_result.dart';
+import 'package:navi_app/models/travel_mode.dart';
 import 'package:navi_app/services/distance_calculator.dart';
 import 'package:navi_app/services/gps_jitter_filter.dart';
 import 'package:navi_app/services/location_service.dart';
@@ -75,15 +76,19 @@ class ActiveJourneyViewModel extends ChangeNotifier {
   Future<void> startJourney({
     required LatLng origin,
     required SearchResult destination,
+    TravelMode mode = TravelMode.matatu,
     bool preferWalkingPaths = false,
     bool avoidBusyJunctions = false,
     String? originLabel,
     String? destinationLabel,
   }) async {
-    // Build the journey (honouring the navigation preferences)
+    // Build the journey in the mode the rider actually chose. Without this,
+    // a Walk/Car preview that skipped its confirmed build would silently fall
+    // back to the Matatu stage graph.
     final journey = await RouteBuilderService.build(
       origin: origin,
       destination: destination,
+      mode: mode,
       preferWalkingPaths: preferWalkingPaths,
       avoidBusyJunctions: avoidBusyJunctions,
     );
@@ -221,7 +226,9 @@ class ActiveJourneyViewModel extends ChangeNotifier {
     final user = journey.currentPosition ??
         (journey.segments.isEmpty ? null : journey.segments.first.startPoint);
     if (user == null) return;
-    final riding = journey.currentSegment?.mode == SegmentMode.matatu;
+    final segmentMode = journey.currentSegment?.mode;
+    final riding = segmentMode == SegmentMode.matatu ||
+        segmentMode == SegmentMode.car;
 
     final last = _lastCameraTarget;
     if (!force &&
@@ -247,7 +254,7 @@ class ActiveJourneyViewModel extends ChangeNotifier {
 
     final isFinal = _activeJourney!.currentSegmentIndex ==
             _activeJourney!.segments.length - 1 &&
-        segment.mode == SegmentMode.walk;
+        (segment.mode == SegmentMode.walk || segment.mode == SegmentMode.car);
 
     final target = ProximityTarget.fromStage(
       segment.label,

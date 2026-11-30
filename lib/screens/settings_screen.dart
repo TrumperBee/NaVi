@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 // Fix imports - use navi_app
 import 'package:navi_app/utils/constants.dart';
@@ -244,9 +245,15 @@ class SettingsScreen extends StatelessWidget {
                 color: Colors.grey[200],
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Text(
-                "1.0.2 (Beta)",
-                style: TextStyle(fontWeight: FontWeight.bold),
+              child: FutureBuilder<PackageInfo>(
+                future: PackageInfo.fromPlatform(),
+                builder: (context, snapshot) {
+                  final version = snapshot.data?.version ?? '…';
+                  return Text(
+                    version,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  );
+                },
               ),
             ),
           ),

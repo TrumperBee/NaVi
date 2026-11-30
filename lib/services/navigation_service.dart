@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 import '../models/transport_models.dart';
 import '../models/app_settings.dart';
 import '../utils/distance_formatter.dart';
+import '../utils/stage_instruction_text.dart';
 
 class NavigationService {
   static final NavigationService _instance = NavigationService._internal();
@@ -35,6 +36,18 @@ class NavigationService {
     return '$minutes min';
   }
   
+  /// Rider-facing headsign for a boarding instruction. Finds the last stage of
+  /// the contiguous run of [routeNum] edges without changing the path itself.
+  String _routeDestination(List<Edge> edges, int startIndex, String routeNum) {
+    var lastIndex = startIndex;
+    for (var i = startIndex + 1; i < edges.length; i++) {
+      final numbers = edges[i].routeNumbers;
+      if (!numbers.contains(routeNum) || numbers.contains('walk')) break;
+      lastIndex = i;
+    }
+    return edges[lastIndex].to.displayName;
+  }
+
   // Get walking/driving route from OSRM
   Future<Map<String, dynamic>> getOSRMRoute(
     LatLng start,
@@ -122,44 +135,6 @@ class NavigationService {
     };
   }
   
-  // Get route through multiple waypoints (for road-following polyline)
-  Future<Map<String, dynamic>> getMultiSegmentRoute(
-    List<LatLng> waypoints, {
-    String mode = 'walking',
-  }) async {
-    if (waypoints.length < 2) {
-      return {'points': waypoints, 'source': 'Fallback'};
-    }
-
-    final coords = waypoints.map((p) => '${p.longitude},${p.latitude}').join(';');
-    final url = '$osrmBaseUrl/$mode/$coords'
-        '?steps=false&geometries=polyline&overview=full&annotations=true';
-
-    try {
-      final response = await http.get(Uri.parse(url)).timeout(
-        const Duration(seconds: 15),
-        onTimeout: () => http.Response('Timeout', 408),
-      );
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (data['code'] == 'Ok' && data['routes'] != null && data['routes'].isNotEmpty) {
-          final route = data['routes'][0];
-          List<LatLng> points = _decodePolyline(route['geometry']);
-          return {
-            'points': points,
-            'source': 'OSRM',
-          };
-        }
-      }
-    } catch (e) {
-      print('OSRM Multi Error: $e');
-    }
-
-    // Fallback: return direct waypoints
-    return {'points': waypoints, 'source': 'Fallback'};
-  }
-
   // Get dual-mode turn-by-turn instructions for transport mode
   Future<List<InstructionStep>> getTransportInstructions(
     List<Node> path,
@@ -173,7 +148,12 @@ class NavigationService {
       if (edge.routeNumbers.contains('walk')) {
         // Walking instruction
         instructions.add(InstructionStep(
-          instruction: 'Walk ${formatDistance(edge.distance)} to ${edge.to.name}',
+          instruction: StageInstructionText.walkToStage(
+            distanceMeters: edge.distance,
+            stageName: edge.to.displayName,
+            corridor: edge.to.displayCorridor,
+            unit: _distanceUnit,
+          ),
           distance: edge.distance,
           duration: edge.averageTime,
           type: 'walk',
@@ -188,7 +168,10 @@ class NavigationService {
         if (i == 0 || !edges[i-1].routeNumbers.contains(routeNum)) {
           // Boarding
           instructions.add(InstructionStep(
-            instruction: 'Board Route $routeNum at ${edge.from.name}',
+            instruction: StageInstructionText.boardRoute(
+              routeNumber: routeNum,
+              destination: _routeDestination(edges, i, routeNum),
+            ),
             distance: edge.distance,
             duration: edge.averageTime,
             type: 'board',
@@ -202,7 +185,7 @@ class NavigationService {
           if (i == edges.length - 1 || !edges[i+1].routeNumbers.contains(routeNum)) {
             // Alighting
             instructions.add(InstructionStep(
-              instruction: 'Alight at ${edge.to.name}',
+              instruction: 'Alight at ${edge.to.displayName}',
               distance: edge.distance,
               duration: edge.averageTime,
               type: 'alight',

@@ -7,6 +7,7 @@ import 'package:navi_app/features/journey/services/journey_notifications.dart';
 import 'package:navi_app/features/journey/engines/journey_auto_detector.dart';
 import 'package:navi_app/features/journey/engines/route_deviation_engine.dart';
 import 'package:navi_app/services/database/local_storage_service.dart';
+import 'package:navi_app/utils/stage_instruction_text.dart';
 
 class JourneyProvider extends ChangeNotifier {
   final MatatuAssistant _assistant = MatatuAssistant();
@@ -61,6 +62,12 @@ class JourneyProvider extends ChangeNotifier {
   String get fromStageName => _fromStageName;
   LatLng? get fromStageLocation => _fromStageLocation;
   String get toStageName => _toStageName;
+  String get fromStageDisplayName =>
+      StageInstructionText.stageName(_fromStageName);
+  String get toStageDisplayName =>
+      StageInstructionText.stageName(_toStageName);
+  String get destinationDisplayName =>
+      StageInstructionText.stageName(_destinationName);
   LatLng? get toStageLocation => _toStageLocation;
   String get routeNumber => _routeNumber;
   String get routeName => _routeName;
@@ -199,7 +206,7 @@ class JourneyProvider extends ChangeNotifier {
     _timelineItems = [
       TimelineItem(
         id: 'walk_to_stage',
-        label: 'Walk to $_fromStageName',
+        label: 'Walk to $fromStageDisplayName',
         status: TimelineItemStatus.current,
         isWalking: true,
         iconName: 'directions_walk',
@@ -207,7 +214,7 @@ class JourneyProvider extends ChangeNotifier {
       TimelineItem(
         id: 'board',
         label: 'Board Route $_routeNumber',
-        subtitle: 'From $_fromStageName',
+        subtitle: 'From $fromStageDisplayName',
         status: TimelineItemStatus.pending,
         routeNumber: _routeNumber,
         iconName: 'directions_bus',
@@ -218,7 +225,9 @@ class JourneyProvider extends ChangeNotifier {
       final isAlightingStop = stopNames[i] == _toStageName;
       _timelineItems.add(TimelineItem(
         id: 'stop_$i',
-        label: isAlightingStop ? 'Alight at ${stopNames[i]}' : 'Pass ${stopNames[i]}',
+        label: isAlightingStop
+            ? 'Alight at ${StageInstructionText.stageName(stopNames[i])}'
+            : 'Pass ${StageInstructionText.stageName(stopNames[i])}',
         subtitle: isAlightingStop ? null : 'Stop ${i + 1} of ${stopNames.length}',
         status: TimelineItemStatus.pending,
         iconName: isAlightingStop ? 'flag' : 'location_on',
@@ -227,7 +236,7 @@ class JourneyProvider extends ChangeNotifier {
 
     _timelineItems.add(TimelineItem(
       id: 'walk_to_dest',
-      label: 'Walk to $_destinationName',
+      label: 'Walk to $destinationDisplayName',
       status: TimelineItemStatus.pending,
       isWalking: true,
       iconName: 'directions_walk',
@@ -235,7 +244,7 @@ class JourneyProvider extends ChangeNotifier {
 
     _timelineItems.add(TimelineItem(
       id: 'arrived',
-      label: 'Arrived at $_destinationName',
+      label: 'Arrived at $destinationDisplayName',
       status: TimelineItemStatus.pending,
       iconName: 'check_circle',
     ));
@@ -461,7 +470,8 @@ class JourneyProvider extends ChangeNotifier {
   void _autoDetectStageArrived() {
     if (!_autoAdvance) return;
     advancePhase(JourneyPhase.waitingForMatatu);
-    _lastAssistantMessage = 'At $_fromStageName. Board Route $_routeNumber.';
+    _lastAssistantMessage =
+        'At $fromStageDisplayName. ${StageInstructionText.boardRoute(routeNumber: _routeNumber, destination: toStageDisplayName)}.';
     notifyListeners();
   }
 
@@ -482,14 +492,16 @@ class JourneyProvider extends ChangeNotifier {
   void _autoDetectApproaching() {
     if (!_autoAdvance) return;
     advancePhase(JourneyPhase.approachingDestination);
-    _lastAssistantMessage = 'You are approaching $_toStageName. Prepare to alight.';
+    _lastAssistantMessage =
+        'You are approaching $toStageDisplayName. Prepare to alight.';
     notifyListeners();
   }
 
   void _autoDetectAlighted() {
     if (!_autoAdvance) return;
     advancePhase(JourneyPhase.alighting);
-    _lastAssistantMessage = 'Auto-detected: You have alighted at $_toStageName.';
+    _lastAssistantMessage =
+        'Auto-detected: You have alighted at $toStageDisplayName.';
     notifyListeners();
   }
 

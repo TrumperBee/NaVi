@@ -252,17 +252,18 @@ void main() {
       }
     });
 
-    test('uses the night blue with near-black casing in dark mode', () {
+    test('uses the night blue with white casing in dark mode', () {
       final options =
           PolylineRendererService.buildLiveOptions(journey(), isDark: true);
       final blue = options
           .where((o) => o.lineColor == NaviColors.routeBlueDark.toARGB32())
           .toList();
       expect(blue, hasLength(3));
-      expect(NaviColors.routeBlueDark, const Color(0xFF4C8DF6));
+      expect(NaviColors.routeBlueDark, const Color(0xFF4D94FF));
       for (final option in blue) {
         expect(option.lineBorderColor,
             NaviColors.routeCasingDark.toARGB32());
+        expect(NaviColors.routeCasingDark, const Color(0xFFFFFFFF));
         expect(option.lineBorderWidth,
             PolylineRendererService.casingExtraWidth);
       }

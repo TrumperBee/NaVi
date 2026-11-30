@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -148,5 +149,65 @@ void main() {
     expect(first.approximate, isTrue);
     expect(second.approximate, isTrue);
     expect(first.points, [_from, _to]);
+  });
+
+  test('keeps the shortest alternative when Mapbox returns several', () async {
+    final client = MockClient((request) async {
+      expect(request.url.queryParameters['alternatives'], 'true');
+      return http.Response(
+        json.encode({
+          'routes': [
+            {
+              'distance': 900,
+              'duration': 600,
+              'geometry': {
+                'type': 'LineString',
+                'coordinates': [
+                  [36.8237, -1.2864],
+                  [36.8500, -1.2900],
+                  [36.8400, -1.2900],
+                ],
+              },
+            },
+            {
+              'distance': 420,
+              'duration': 300,
+              'geometry': {
+                'type': 'LineString',
+                'coordinates': [
+                  [36.8237, -1.2864],
+                  [36.8300, -1.2872],
+                  [36.8400, -1.2900],
+                ],
+              },
+            },
+          ],
+        }),
+        200,
+      );
+    });
+
+    final route = await WalkingDirectionsService(
+      accessToken: 'pk.test',
+      client: client,
+    ).route(_from, _to);
+
+    expect(route.distanceMeters, 420);
+    expect(route.durationSeconds, 300);
+    expect(route.approximate, isFalse);
+  });
+
+  test('the missing-token report is the exact required text', () async {
+    WalkingDirectionsService.resetMissingTokenLog();
+    final logs = <String?>[];
+    final previousDebugPrint = debugPrint;
+    debugPrint = (String? message, {int? wrapWidth}) => logs.add(message);
+    try {
+      await WalkingDirectionsService(accessToken: '').route(_from, _to);
+    } finally {
+      debugPrint = previousDebugPrint;
+    }
+
+    expect(logs, contains('MAPBOX_TOKEN missing'));
   });
 }

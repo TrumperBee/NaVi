@@ -6,6 +6,8 @@ import 'package:navi_app/data/nairobi_stages_seed.dart';
 import 'package:navi_app/models/active_journey.dart';
 import 'package:navi_app/models/route_segment.dart';
 import 'package:navi_app/models/search_result.dart';
+import 'package:navi_app/models/travel_mode.dart';
+import 'package:navi_app/services/driving_directions_service.dart';
 import 'package:navi_app/services/fare_calculator_service.dart';
 import 'package:navi_app/services/stage_registry.dart';
 import 'package:navi_app/services/walking_directions_service.dart';
@@ -20,9 +22,19 @@ class RouteBuilderService {
   static WalkingDirectionsService walkingDirections =
       WalkingDirectionsService();
 
+  /// Road-following Car geometry. Overridable so tests can drive the builder
+  /// offline, exactly like the walking service.
+  static DrivingDirectionsService drivingDirections =
+      DrivingDirectionsService();
+
   @visibleForTesting
   static void overrideWalkingDirections(WalkingDirectionsService service) {
     walkingDirections = service;
+  }
+
+  @visibleForTesting
+  static void overrideDrivingDirections(DrivingDirectionsService service) {
+    drivingDirections = service;
   }
 
   /// Direct (crow-flies) distance under which "Prefer walking paths" forces a
@@ -59,10 +71,19 @@ class RouteBuilderService {
   static Future<ActiveJourney> build({
     required LatLng origin,
     required SearchResult destination,
+    TravelMode mode = TravelMode.matatu,
     bool preferWalkingPaths = false,
     bool avoidBusyJunctions = false,
   }) async {
     final destinationCoord = LatLng(destination.lat, destination.lng);
+
+    // Direct point-to-point alternatives never go through the stage graph.
+    if (mode == TravelMode.walk) {
+      return _walkOnlyRoute(origin, destinationCoord, destination.resolvedLabel);
+    }
+    if (mode == TravelMode.car) {
+      return _carOnlyRoute(origin, destinationCoord, destination.resolvedLabel);
+    }
 
     // "Prefer walking paths": any trip short enough to walk (<= 1.5 km
     // straight-line) becomes a plain walk — no staging, no matatu hop.
@@ -145,7 +166,7 @@ class RouteBuilderService {
 
     // Segment 1: Walk from origin to boarding stage (skipped when already there).
     final walkToStage =
-        await _walkSegment('Walk to ${boardingStage.name}', origin, boardingCoord);
+        await _walkSegment('Walk to ${boardingStage.displayName}', origin, boardingCoord);
     if (walkToStage.distanceMeters >= 1.0) segments.add(walkToStage);
 
     // Segment 2: Matatu ride along corridor(s).
@@ -155,7 +176,7 @@ class RouteBuilderService {
       if (matatuCoords.length >= 2 && _pathLength(matatuCoords) >= 1.0) {
         final route = _getPrimaryRoute(boardingStage, alightingStage);
         segments.add(_matatuSegment(
-          'Ride Route $route to ${alightingStage.name}',
+          'Ride Route $route to ${alightingStage.displayName}',
           route,
           matatuCoords,
           boardingCoord,
@@ -199,6 +220,26 @@ class RouteBuilderService {
     );
   }
 
+  /// Direct Car route from origin to destination. No stages, no fare, and the
+  /// geometry comes from the Mapbox driving profile so it follows real roads.
+  static Future<ActiveJourney> _carOnlyRoute(
+      LatLng origin, LatLng destination, String destLabel) async {
+    final route = await drivingDirections.route(origin, destination);
+    return ActiveJourney(
+      segments: [
+        RouteSegment.car(
+          label: 'Drive to $destLabel',
+          coordinates: route.points,
+          startPoint: origin,
+          endPoint: destination,
+          distanceMeters: route.distanceMeters,
+          estimatedDuration: Duration(seconds: route.durationSeconds.round()),
+          approximate: route.approximate,
+        ),
+      ],
+    );
+  }
+
   /// Ride straight between an origin stage and an alighting stage when at least
   /// one of them has no assigned corridor (GTFS-only stop with no polyline to
   /// slice). Uses the direct great-circle line between the two stage coords.
@@ -214,14 +255,14 @@ class RouteBuilderService {
     final alightingCoord = alightingStage.location;
 
     final walkToStage =
-        await _walkSegment('Walk to ${boardingStage.name}', origin, boardingCoord);
+        await _walkSegment('Walk to ${boardingStage.displayName}', origin, boardingCoord);
     if (walkToStage.distanceMeters >= 1.0) segments.add(walkToStage);
 
     final rideCoords = [boardingCoord, alightingCoord];
     if (rideCoords.length >= 2 && _pathLength(rideCoords) >= 1.0) {
       final route = _getPrimaryRoute(boardingStage, alightingStage);
       segments.add(_matatuSegment(
-        'Ride Route $route to ${alightingStage.name}',
+        'Ride Route $route to ${alightingStage.displayName}',
         route,
         rideCoords,
         boardingCoord,
@@ -272,12 +313,12 @@ class RouteBuilderService {
     final segments = <RouteSegment>[];
 
     final walkToAlt =
-        await _walkSegment('Walk to ${nearest.name}', origin, nearest.location);
+        await _walkSegment('Walk to ${nearest.displayName}', origin, nearest.location);
     if (walkToAlt.distanceMeters >= 1.0) segments.add(walkToAlt);
 
     final route = _getPrimaryRoute(nearest, alightingStage);
     segments.add(_matatuSegment(
-      'Ride Route $route to ${alightingStage.name}',
+      'Ride Route $route to ${alightingStage.displayName}',
       route,
       matatuCoords,
       nearest.location,
@@ -495,7 +536,7 @@ class RouteBuilderService {
       if (matatuCoords.length >= 2 && _pathLength(matatuCoords) >= 1.0) {
         final route = _getPrimaryRoute(boardingStage, alightingStage);
         segments.add(_matatuSegment(
-          'Ride Route $route to ${alightingStage.name}',
+          'Ride Route $route to ${alightingStage.displayName}',
           route,
           matatuCoords,
           boardingCoord,
@@ -514,7 +555,7 @@ class RouteBuilderService {
     if (matatuCoords1.length >= 2 && _pathLength(matatuCoords1) >= 1.0) {
       final route = _getPrimaryRoute(boardingStage, transferStage);
       segments.add(_matatuSegment(
-        'Ride Route $route to ${transferStage.name}',
+        'Ride Route $route to ${transferStage.displayName}',
         route,
         matatuCoords1,
         boardingCoord,
@@ -545,7 +586,7 @@ class RouteBuilderService {
 
       if (transferDist >= 1.0) {
         segments.add(await _walkSegment(
-          'Walk to ${nextCorridorStage.name}',
+          'Walk to ${nextCorridorStage.displayName}',
           lastEnd,
           nextCorridorStage.location,
         ));
@@ -560,7 +601,7 @@ class RouteBuilderService {
       if (matatuCoords2.length >= 2 && _pathLength(matatuCoords2) >= 1.0) {
         final route = _getPrimaryRoute(nextCorridorStage, alightingStage);
         segments.add(_matatuSegment(
-          'Ride Route $route to ${alightingStage.name}',
+          'Ride Route $route to ${alightingStage.displayName}',
           route,
           matatuCoords2,
           nextCorridorStage.location,

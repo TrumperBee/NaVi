@@ -448,7 +448,7 @@ class PathfindingService {
     
     for (var edge in edges) {
       if (edge.routeNumbers.contains('walk')) {
-        parts.add('Walk to ${edge.to.name}');
+        parts.add('Walk to ${edge.to.displayName}');
       } else {
         final route = edge.routeNumbers.first;
         if (currentRoute != route) {

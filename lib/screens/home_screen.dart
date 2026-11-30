@@ -11,14 +11,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/transport_models.dart';
 import '../models/active_journey.dart';
+import '../models/route_option.dart';
 import '../models/route_segment.dart' show SegmentMode;
 import '../models/search_result.dart';
+import '../models/travel_mode.dart';
 import '../viewmodels/active_journey_viewmodel.dart';
 import '../services/firestore_service.dart';
 import '../services/geocoding_service.dart';
 import '../services/distance_calculator.dart';
 import '../services/tts_service.dart';
 import '../services/route_builder_service.dart';
+import '../services/travel_mode_options_service.dart';
 import '../services/polyline_renderer.dart';
 import '../services/stage_route_summary.dart';
 import '../data/seed_data.dart';
@@ -89,8 +92,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   ActiveJourney? _confirmedJourney;
 
   /// Identity of the route the [_confirmedJourney] was built for, so it is
-  /// rebuilt when the destination or selected route changes.
+  /// rebuilt when the destination, selected route or travel mode changes.
   String? _confirmedRouteKey;
+
+  /// The post-destination-pick choice. Matatu is the transit default and the
+  /// value remembered from the previous trip is restored on the next pick.
+  TravelMode _selectedTravelMode = TravelMode.matatu;
+
+  /// One built journey per mode for the same destination. The selector's time
+  /// and distance chips read these objects, never a separate estimate.
+  final Map<TravelMode, RouteOption> _routeOptions =
+      <TravelMode, RouteOption>{};
+  String? _routeOptionsKey;
+  bool _isBuildingRouteOptions = false;
 
   /// True while [_ensureConfirmedRoute] is building the confirmed route, so
   /// the pre-trip card shows its skeleton instead of a half-empty state.
@@ -617,13 +631,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _routeBuildFailed = false;
       _confirmedRouteKey = null;
       _confirmedJourney = null;
+      // A new destination starts on the remembered mode. Stage picks are a
+      // walk-to-stage flow, so they stay on the Matatu/transit presentation.
+      _selectedTravelMode =
+          stagePreview != null ? TravelMode.matatu : settings.lastTravelMode;
+      _routeOptions.clear();
+      _routeOptionsKey = null;
+      _isBuildingRouteOptions = false;
       _preTripMarkerKey = null;
       _previewStage = stagePreview;
       _previewStageRoutes = const [];
       _previewExtras = null;
       _previewSheetExtent = null;
     });
-    context.read<NavigationProvider>().startNavigation(destination, point);
+    context.read<NavigationProvider>().startNavigation(
+          destination,
+          point,
+          mode: stagePreview != null ? TravelMode.matatu : settings.lastTravelMode,
+        );
     if (stagePreview != null) _loadPreviewStageRoutes(stagePreview);
     final nav = context.read<NavigationProvider>();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -632,6 +657,78 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _fitRoutePadded(nav.routePolyline, padding: _previewMapPadding());
       }
     });
+  }
+
+  /// Persists the selector choice and forces the confirmed journey to be
+  /// rebuilt from the already-fixed departure anchor, not from a fresh GPS fix.
+  void _onTravelModeChanged(TravelMode mode) {
+    if (mode == _selectedTravelMode) return;
+    context.read<SettingsService>().setLastTravelMode(mode);
+    // startNavigation resolved the stage-graph path before the selector was
+    // used; keep the provider's mode flag in step with the rider's new choice.
+    context.read<NavigationProvider>().setTravelMode(mode);
+    setState(() {
+      _selectedTravelMode = mode;
+      _confirmedRouteKey = null;
+      _confirmedJourney = null;
+      _routeBuildFailed = false;
+      _isBuildingRoute = true;
+      _previewExtras = null;
+      _preTripMarkerKey = null;
+    });
+  }
+
+  /// Stable identity for a preview build. Mode is part of the confirmed key so
+  /// switching Matatu/Walk/Car can never reuse the previous mode's line.
+  static String _routeSignature(PathOption? path) => path != null &&
+          path.routeNumbers.isNotEmpty
+      ? path.routeNumbers.join('|')
+      : 'direct';
+
+  static String _endpointKey(NavigationProvider nav) {
+    final end = nav.endPoint;
+    if (end == null) return 'none';
+    return '${end.latitude.toStringAsFixed(5)},'
+        '${end.longitude.toStringAsFixed(5)}';
+  }
+
+  String _confirmedKeyFor(
+          NavigationProvider nav, PathOption? path, TravelMode mode) =>
+      '${_endpointKey(nav)}#${_routeSignature(path)}#${mode.storageName}';
+
+  String _optionsKeyFor(
+      NavigationProvider nav, PathOption? path, LatLng origin) {
+    return '${_endpointKey(nav)}#${_routeSignature(path)}#'
+        '${origin.latitude.toStringAsFixed(5)},'
+        '${origin.longitude.toStringAsFixed(5)}';
+  }
+
+  /// One SearchResult shape for every mode, derived from the provider's
+  /// selected Matatu path when there is one. Direct Walk/Car journeys ignore
+  /// the staged fields, but keeping them identical avoids mode-dependent copy.
+  SearchResult _destinationSearchResult(NavigationProvider nav, PathOption? path) {
+    final label = nav.endName ?? 'Destination';
+    final end = nav.endPoint!;
+    return SearchResult(
+      query: label,
+      lat: end.latitude,
+      lng: end.longitude,
+      resolvedLabel: label,
+      matchedCorridorName: path != null &&
+              path.path.isNotEmpty &&
+              path.path.first is StageModel
+          ? (path.path.first as StageModel).corridor
+          : (path?.routeNumbers.isNotEmpty ?? false
+              ? path!.routeNumbers.first
+              : null),
+      nearestStageName:
+          path != null && path.path.isNotEmpty ? path.path.last.name : label,
+      nearestStageLat: end.latitude,
+      nearestStageLng: end.longitude,
+      routeNumbers: path?.routeNumbers ?? const <String>[],
+      distanceToStageMeters: 0.0,
+      source: SearchResultSource.exactStage,
+    );
   }
 
   /// Loads the GTFS-derived route rows for the "walk to stage" preview.
@@ -696,8 +793,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// the sheet's current height + 24dp at the bottom, 40dp on each side.
   MbxEdgeInsets _previewMapPadding() {
     final media = MediaQuery.of(context);
-    final extent =
-        _previewSheetExtent ?? RoutePreviewScreen.initialExtentFor(media.size);
+    final extent = _previewSheetExtent ??
+        RoutePreviewScreen.initialExtentFor(
+          media.size,
+          showTravelModeSelector: _previewStage == null,
+        );
     return MbxEdgeInsets(
       top: media.padding.top + 120,
       left: 40,
@@ -770,61 +870,53 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _startJourney(
       NavigationProvider nav, JourneyProvider journey) async {
-    if (nav.selectedPath == null || nav.endPoint == null) return;
-    final path = nav.selectedPath!;
-    final stopNames =
-        path.path.where((n) => n.type == 'stage').map((n) => n.name).toList();
-    final primaryRoute =
-        path.routeNumbers.isNotEmpty ? path.routeNumbers.first : 'N/A';
+    if (nav.endPoint == null) return;
+    final mode = _previewStage != null ? TravelMode.matatu : _selectedTravelMode;
+    final path = nav.selectedPath;
+    if (mode == TravelMode.matatu && path == null) return;
 
-    // Also start the legacy journey provider for backward compatibility
-    journey.startJourney(
-      destinationName: nav.endName ?? 'Destination',
-      destinationPoint: nav.endPoint!,
-      fromStageName:
-          path.path.isNotEmpty ? path.path.first.name : nav.currentStreet,
-      fromStageId: path.path.isNotEmpty ? path.path.first.id : '',
-      fromStageLocation:
-          path.path.isNotEmpty ? path.path.first.location : nav.endPoint!,
-      toStageName:
-          path.path.isNotEmpty ? path.path.last.name : nav.endName ?? '',
-      toStageId: path.path.isNotEmpty ? path.path.last.id : '',
-      toStageLocation:
-          path.path.isNotEmpty ? path.path.last.location : nav.endPoint!,
-      routeNumber: primaryRoute,
-      routeName: primaryRoute,
-      estimatedFare: path.totalFare,
-      estimatedDuration: (path.totalTime / 60).round(),
-      stopNames: stopNames,
-    );
+    // The legacy provider is a matatu-specific state machine. Starting it for
+    // a direct Walk/Car trip would hand the live screen a bus route, fare and
+    // stop list that the traveller never chose, so only feed it Matatu trips.
+    if (mode == TravelMode.matatu && path != null) {
+      final stopNames = path.path
+          .where((n) => n.type == 'stage')
+          .map((n) => n.displayName)
+          .toList();
+      final primaryRoute =
+          path.routeNumbers.isNotEmpty ? path.routeNumbers.first : 'N/A';
+      journey.startJourney(
+        destinationName: nav.endName ?? 'Destination',
+        destinationPoint: nav.endPoint!,
+        fromStageName:
+            path.path.isNotEmpty ? path.path.first.name : nav.currentStreet,
+        fromStageId: path.path.isNotEmpty ? path.path.first.id : '',
+        fromStageLocation:
+            path.path.isNotEmpty ? path.path.first.location : nav.endPoint!,
+        toStageName:
+            path.path.isNotEmpty ? path.path.last.name : nav.endName ?? '',
+        toStageId: path.path.isNotEmpty ? path.path.last.id : '',
+        toStageLocation:
+            path.path.isNotEmpty ? path.path.last.location : nav.endPoint!,
+        routeNumber: primaryRoute,
+        routeName: primaryRoute,
+        estimatedFare: path.totalFare,
+        estimatedDuration: (path.totalTime / 60).round(),
+        stopNames: stopNames,
+      );
+    }
 
-    // Build and start the new active journey with polyline rendering
-    final userPos = nav.currentPosition;
-    if (userPos != null) {
+    // Build and start the new active journey with polyline rendering. The
+    // preview's pinned departure is the origin; live GPS must not swap in a
+    // fresh coordinate after the rider has compared the three mode options.
+    final live = nav.currentPosition;
+    final liveLatLng =
+        live == null ? null : LatLng(live.latitude, live.longitude);
+    final origin = nav.plannedDeparture ?? liveLatLng;
+    if (origin != null) {
       // If routing skipped the preview build (e.g. a direct hand-off), freeze
       // the planned origin now. Once set, no GPS fix can change this anchor.
-      nav.confirmPlannedDeparture(
-        LatLng(userPos.latitude, userPos.longitude),
-      );
-      final origin = LatLng(userPos.latitude, userPos.longitude);
-      final destination = SearchResult(
-        query: nav.endName ?? 'Destination',
-        lat: nav.endPoint!.latitude,
-        lng: nav.endPoint!.longitude,
-        resolvedLabel: nav.endName ?? 'Destination',
-        matchedCorridorName:
-            path.path.isNotEmpty && path.path.first is StageModel
-                ? (path.path.first as StageModel).corridor
-                : null,
-        nearestStageName: path.path.isNotEmpty
-            ? path.path.last.name
-            : nav.endName ?? 'Destination',
-        nearestStageLat: nav.endPoint!.latitude,
-        nearestStageLng: nav.endPoint!.longitude,
-        routeNumbers: path.routeNumbers,
-        distanceToStageMeters: 0.0,
-        source: SearchResultSource.exactStage,
-      );
+      nav.confirmPlannedDeparture(origin);
 
       if (_confirmedJourney != null) {
         // The confirmed route was already built for the pre-trip overview —
@@ -838,7 +930,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final settings = context.read<SettingsService>();
         await _activeJourneyVM.startJourney(
           origin: origin,
-          destination: destination,
+          destination: _destinationSearchResult(nav, path),
+          mode: mode,
           preferWalkingPaths: settings.preferWalkingPaths,
           avoidBusyJunctions: settings.avoidBusyJunctions,
           originLabel: nav.currentStreet,
@@ -874,15 +967,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// both renders the solid blue journey polyline and feeds the top summary
   /// card and bottom metrics row — one source of truth.
   Future<void> _ensureConfirmedRoute(
-      NavigationProvider nav, PathOption path) async {
+      NavigationProvider nav, PathOption? path) async {
     final endPoint = nav.endPoint;
-    final userPos = nav.currentPosition;
+    // Once a preview exists the departure is pinned; later GPS fixes only move
+    // the puck, never this route's origin or its mode-comparison numbers.
+    final live = nav.currentPosition;
+    final userPos = nav.plannedDeparture ??
+        (live == null ? null : LatLng(live.latitude, live.longitude));
     if (endPoint == null || userPos == null) return;
 
-    final routeSignature =
-        path.routeNumbers.isNotEmpty ? path.routeNumbers.join('|') : 'walk';
-    final key =
-        '${endPoint.latitude.toStringAsFixed(5)},${endPoint.longitude.toStringAsFixed(5)}#$routeSignature';
+    final mode = _previewStage != null ? TravelMode.matatu : _selectedTravelMode;
+    final key = _confirmedKeyFor(nav, path, mode);
     if (_confirmedRouteKey == key) return;
 
     setState(() {
@@ -892,29 +987,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     try {
       final settings = context.read<SettingsService>();
-      final journey = await RouteBuilderService.build(
-        origin: LatLng(userPos.latitude, userPos.longitude),
-        destination: SearchResult(
-          query: nav.endName ?? 'Destination',
-          lat: endPoint.latitude,
-          lng: endPoint.longitude,
-          resolvedLabel: nav.endName ?? 'Destination',
-          matchedCorridorName: path.path.isNotEmpty &&
-                  path.path.first is StageModel
-              ? (path.path.first as StageModel).corridor
-              : (path.routeNumbers.isNotEmpty ? path.routeNumbers.first : null),
-          nearestStageName: path.path.isNotEmpty
-              ? path.path.last.name
-              : (nav.endName ?? 'Destination'),
-          nearestStageLat: endPoint.latitude,
-          nearestStageLng: endPoint.longitude,
-          routeNumbers: path.routeNumbers,
-          distanceToStageMeters: 0.0,
-          source: SearchResultSource.exactStage,
-        ),
-        preferWalkingPaths: settings.preferWalkingPaths,
-        avoidBusyJunctions: settings.avoidBusyJunctions,
-      );
+      final origin = LatLng(userPos.latitude, userPos.longitude);
+      final destination = _destinationSearchResult(nav, path);
+      final ActiveJourney journey;
+
+      if (_previewStage != null) {
+        // A stage pick is a walk-to-stage preview; the mode selector is hidden
+        // there and the stage graph still decides which routes serve it.
+        journey = await RouteBuilderService.build(
+          origin: origin,
+          destination: destination,
+          mode: TravelMode.matatu,
+          preferWalkingPaths: settings.preferWalkingPaths,
+          avoidBusyJunctions: settings.avoidBusyJunctions,
+        );
+      } else {
+        await _ensureRouteOptions(nav, path, origin, settings);
+        final option = _routeOptions[mode];
+        if (option == null) {
+          throw StateError('No ${mode.label} route for this destination');
+        }
+        journey = option.journey;
+      }
+
       if (!mounted) return;
       final extras = await loadPreTripExtrasFromAssets(journey, _allStages);
       if (!mounted) return;
@@ -926,9 +1021,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       });
       // Freeze the origin used for this confirmed build. Later GPS updates
       // move only the blue puck, never this departure annotation.
-      nav.confirmPlannedDeparture(
-        LatLng(userPos.latitude, userPos.longitude),
-      );
+      nav.confirmPlannedDeparture(origin);
       _fitRoutePadded([
         for (final segment in journey.segments) ...segment.coordinates,
       ], padding: _previewMapPadding());
@@ -948,6 +1041,41 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _previewExtras = null;
       });
       _applyPreTripMarkers();
+    }
+  }
+
+  /// Builds the three selector options once per (destination, path, departure).
+  /// A mode that cannot be built is omitted from the chips; the selected mode's
+  /// own failure is surfaced by [_ensureConfirmedRoute]'s error state.
+  Future<void> _ensureRouteOptions(NavigationProvider nav, PathOption? path,
+      LatLng origin, SettingsService settings) async {
+    final key = _optionsKeyFor(nav, path, origin);
+    if (_routeOptionsKey == key && _routeOptions.isNotEmpty) return;
+
+    setState(() => _isBuildingRouteOptions = true);
+    try {
+      final options = await TravelModeOptionsService.buildAll(
+        origin: origin,
+        destination: _destinationSearchResult(nav, path),
+        preferWalkingPaths: settings.preferWalkingPaths,
+        avoidBusyJunctions: settings.avoidBusyJunctions,
+      );
+      if (!mounted) return;
+      setState(() {
+        _routeOptions
+          ..clear()
+          ..addAll(options);
+        _routeOptionsKey = key;
+        _isBuildingRouteOptions = false;
+      });
+    } catch (e) {
+      debugPrint('[NAV] Travel mode options failed: $e');
+      if (!mounted) return;
+      setState(() {
+        _routeOptions.clear();
+        _routeOptionsKey = key;
+        _isBuildingRouteOptions = false;
+      });
     }
   }
 
@@ -1027,6 +1155,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     setState(() {
       _routeBuildFailed = false;
       _confirmedRouteKey = null;
+      _routeOptions.clear();
+      _routeOptionsKey = null;
+      _isBuildingRouteOptions = false;
       _preTripMarkerKey = null;
       _previewExtras = null;
     });
@@ -1102,10 +1233,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final preTripError = _routeBuildFailed || providerFailed;
           final preTripLoading = showPreTrip &&
               !preTripError &&
-              (_isBuildingRoute || _confirmedJourney == null);
+              (_isBuildingRoute ||
+                  _isBuildingRouteOptions ||
+                  _confirmedJourney == null);
 
-          final preTripSummary =
-              _preTripSummary(selectedPath, _confirmedJourney);
+          final preTripSummary = _preTripSummary(
+            selectedPath,
+            _confirmedJourney,
+            mode: _previewStage != null ? TravelMode.matatu : _selectedTravelMode,
+          );
 
           // The Active Navigation screen replaces the whole body once a live
           // journey exists — both while navigating and after arrival (the
@@ -1139,11 +1275,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (isNavigating && selectedPath != null && !_showJourneyPanel) {
             final endPoint = nav.endPoint;
             if (endPoint != null) {
-              final routeSignature = selectedPath.routeNumbers.isNotEmpty
-                  ? selectedPath.routeNumbers.join('|')
-                  : 'walk';
+              final previewMode = _previewStage != null
+                  ? TravelMode.matatu
+                  : _selectedTravelMode;
               final expectedKey =
-                  '${endPoint.latitude.toStringAsFixed(5)},${endPoint.longitude.toStringAsFixed(5)}#$routeSignature';
+                  _confirmedKeyFor(nav, selectedPath, previewMode);
               if (_confirmedRouteKey != expectedKey) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (mounted) _ensureConfirmedRoute(nav, selectedPath);
@@ -1179,6 +1315,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 _confirmedRouteKey = null;
                 _isBuildingRoute = false;
                 _routeBuildFailed = false;
+                _routeOptions.clear();
+                _routeOptionsKey = null;
+                _isBuildingRouteOptions = false;
                 _preTripMarkerKey = null;
                 _previewStage = null;
                 _previewStageRoutes = const [];
@@ -1504,6 +1643,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   stageRoutes: _previewStageRoutes,
                                   destinationLabel:
                                       nav.endName ?? 'Destination',
+                                  selectedTravelMode: _previewStage != null
+                                      ? TravelMode.matatu
+                                      : _selectedTravelMode,
+                                  routeOptions: _routeOptions,
+                                  onTravelModeChanged: _previewStage == null
+                                      ? _onTravelModeChanged
+                                      : null,
                                   loading: preTripLoading,
                                   error: preTripError,
                                   onBack: () => nav.clearNavigation(),
@@ -1840,7 +1986,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// [_PreTripSummary] returned here, so they can never disagree — regardless
   /// of whether the confirmed [ActiveJourney] was built (real walk/ride split)
   /// or the provider's [PathOption] fallback applies.
-  _PreTripSummary? _preTripSummary(PathOption? path, ActiveJourney? journey) {
+  _PreTripSummary? _preTripSummary(
+    PathOption? path,
+    ActiveJourney? journey, {
+    TravelMode mode = TravelMode.matatu,
+  }) {
     if (path == null) return null;
 
     if (journey != null) {
@@ -1852,7 +2002,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         matatuDuration: journey.matatuDuration,
         totalDuration: journey.totalEstimatedDuration,
         matatuLegs: matatuSegments.length,
-        fareKsh: journey.fareTotalKsh,
+        fareKsh: mode == TravelMode.matatu ? journey.fareTotalKsh : 0,
         hasConfirmedRoute: true,
       );
     }
@@ -1865,7 +2015,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       matatuDuration: Duration(minutes: path.totalTime),
       totalDuration: Duration(minutes: path.totalTime),
       matatuLegs: hasVehicleLeg ? path.edges.length : 0,
-      fareKsh: _guardFare(path.totalFare.round(), hasVehicleLeg: hasVehicleLeg),
+      fareKsh: mode == TravelMode.matatu
+          ? _guardFare(path.totalFare.round(), hasVehicleLeg: hasVehicleLeg)
+          : 0,
       hasConfirmedRoute: false,
     );
   }
@@ -1982,7 +2134,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildRouteSteps(PathOption path) {
     final steps = <Widget>[];
     final stopNames =
-        path.path.where((n) => n.type == 'stage').map((n) => n.name).toList();
+        path.path.where((n) => n.type == 'stage').map((n) => n.displayName).toList();
     if (stopNames.isNotEmpty) {
       steps.add(_routeStep('Board at ${stopNames.first}', Icons.directions_bus,
           AppConstants.nairobiGreen));

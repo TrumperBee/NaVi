@@ -4,6 +4,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:navi_app/models/transport_models.dart';
 import 'package:navi_app/models/search_result.dart';
+import 'package:navi_app/models/travel_mode.dart';
 import 'package:navi_app/services/location_service.dart';
 import 'package:navi_app/services/navigation_service.dart';
 import 'package:navi_app/services/pathfinding_service.dart';
@@ -14,6 +15,7 @@ import 'package:navi_app/services/walking_directions_service.dart';
 import 'package:navi_app/services/gps_jitter_filter.dart';
 import 'package:navi_app/features/map/trip_marker_anchors.dart';
 import 'package:navi_app/data/seed_data.dart';
+import 'package:navi_app/utils/stage_instruction_text.dart';
 
 class NavigationProvider extends ChangeNotifier {
   final LocationService _locationService = LocationService();
@@ -255,7 +257,30 @@ class NavigationProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void startNavigation(String destination, LatLng point) {
+  /// Keeps the provider's mode flag honest when the Route Preview selector
+  /// changes a destination choice after [startNavigation] already resolved the
+  /// Matatu path. Walk/Car trips are not transit trips, even though the graph
+  /// path is still kept as their preview identity.
+  void setTravelMode(TravelMode mode) {
+    final transport = mode == TravelMode.matatu;
+    if (_isTransportMode == transport) return;
+    _isTransportMode = transport;
+    notifyListeners();
+  }
+
+  /// True when a PathOption represents a direct pedestrian leg. Such an option
+  /// has no fare at all; rebuilding a stage-graph fare for it would invent a
+  /// matatu price the rider never chose.
+  @visibleForTesting
+  static bool isWalkOnlyOption(PathOption option) =>
+      option.edges.isNotEmpty &&
+      option.edges.every((edge) => edge.routeNumbers.contains('walk'));
+
+  void startNavigation(
+    String destination,
+    LatLng point, {
+    TravelMode mode = TravelMode.matatu,
+  }) {
     // A new destination means a new journey: drop the previous fixed anchor so
     // the next confirmed route can store its own planned departure.
     clearPlannedDeparture();
@@ -270,7 +295,10 @@ class NavigationProvider extends ChangeNotifier {
     _routePolyline = [];
     _currentInstructions = [];
     _selectedPath = null;
-    _isTransportMode = true;
+    // The provider still resolves the stage-graph path as the shared preview
+    // identity, but Walk/Car are not transit trips. The flag is the honest
+    // description of the mode the rider picked.
+    _isTransportMode = mode == TravelMode.matatu;
     _isLoadingRoute = true;
     notifyListeners();
     if (!_graphReady) {
@@ -349,10 +377,11 @@ class NavigationProvider extends ChangeNotifier {
   void _loadWalkingInstructions(WalkingRoute walk) {
     final start = walk.points.first;
     final end = walk.points.last;
+    final endName = StageInstructionText.stageName(_endName ?? 'your destination');
     _currentInstructions = [
       InstructionStep(
         instruction:
-            'Walk to ${_endName ?? 'your destination'} ${_navigationService.formatDistance(walk.distanceMeters)}',
+            'Walk to $endName ${_navigationService.formatDistance(walk.distanceMeters)}',
         distance: walk.distanceMeters,
         duration: walk.durationSeconds.round(),
         type: 'walk',
@@ -408,8 +437,12 @@ class NavigationProvider extends ChangeNotifier {
     _buildRoutePolyline(option);
     await _loadTransportInstructions(option);
     
-    // Recalculate fare using the new fare calculator
-    if (_startPoint != null && _endPoint != null) {
+    // Recalculate fare using the new fare calculator. A direct walking option
+    // carries no fare at all, so rebuilding a stage-graph fare for it would
+    // invent a matatu price the rider never chose.
+    if (!isWalkOnlyOption(option) &&
+        _startPoint != null &&
+        _endPoint != null) {
       try {
         final journey = await RouteBuilderService.build(
           origin: _startPoint!,

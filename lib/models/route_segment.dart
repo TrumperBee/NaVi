@@ -2,7 +2,7 @@ import 'dart:math';
 import 'package:latlong2/latlong.dart';
 import 'package:navi_app/models/fare_estimate.dart';
 
-enum SegmentMode { walk, matatu }
+enum SegmentMode { walk, matatu, car }
 
 class RouteSegment {
   final SegmentMode mode;
@@ -23,9 +23,9 @@ class RouteSegment {
   final String? toStageId;
 
   /// True when the geometry is a straight-line stand-in rather than a real
-  /// road-following route (walking directions unavailable). The Route Preview
-  /// sheet and the Active Navigation panel show "Approximate route" when any
-  /// segment of the journey carries this flag.
+  /// road-following route (Mapbox walking or driving directions unavailable).
+  /// The Route Preview sheet and the Active Navigation panel show
+  /// "Approximate route" when any segment carries this flag.
   final bool approximate;
 
   const RouteSegment({
@@ -126,6 +126,31 @@ class RouteSegment {
       fareEstimate: null,
       fromStageId: fromStageId,
       toStageId: toStageId,
+    );
+  }
+
+  /// Direct Car leg. Distance and duration come from Mapbox driving directions
+  /// so the number on screen matches the drawn road geometry. Fares never apply.
+  factory RouteSegment.car({
+    required String label,
+    required List<LatLng> coordinates,
+    required LatLng startPoint,
+    required LatLng endPoint,
+    required double distanceMeters,
+    required Duration estimatedDuration,
+    bool approximate = false,
+  }) {
+    return RouteSegment(
+      mode: SegmentMode.car,
+      label: label,
+      coordinates: coordinates,
+      routeNumber: null,
+      startPoint: startPoint,
+      endPoint: endPoint,
+      distanceMeters: distanceMeters,
+      estimatedDuration: estimatedDuration,
+      fareEstimate: null,
+      approximate: approximate,
     );
   }
 

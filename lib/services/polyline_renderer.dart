@@ -23,10 +23,10 @@ class PolylineSegmentRun {
 /// Renders the journey polyline as ONE solid route style.
 ///
 /// Both ride and walking legs use the mode's route blue (light `#1A73E8`,
-/// dark `#4C8DF6`) over a contrasting casing (light white, dark `#12161C`):
-/// 7 dp for the ride and 6 dp for walks, with round caps and joins. Mapbox's
-/// annotation options expose width but not a dash array, so walk vs ride is
-/// communicated by weight, not by a fake dash pattern.
+/// dark `#4D94FF`) over a white casing 4 dp wider: 7 dp for the ride and
+/// 6 dp for walks, with round caps and joins. Mapbox's annotation options
+/// expose width but not a dash array, so walk vs ride is communicated by
+/// weight, not by a fake dash pattern.
 ///
 /// [renderJourney] with [preview] = true renders the full confirmed route
 /// (used by the pre-trip overview); the non-preview mode keeps the
@@ -58,8 +58,8 @@ class PolylineRendererService {
   static Color routeColorFor(bool isDark) =>
       isDark ? NaviColors.routeBlueDark : NaviColors.routeBlue;
 
-  /// Casing under the route line. White on the day map, near-black on the
-  /// night map so the direction stays legible in both themes.
+  /// Casing under the route line. White in both themes, so the blue stroke
+  /// reads as one solid line with a clean outline on any map style.
   static Color casingColorFor(bool isDark) =>
       isDark ? NaviColors.routeCasingDark : NaviColors.routeCasingLight;
 
@@ -279,12 +279,16 @@ class PolylineRendererService {
     final routeColor = routeColorFor(isDark);
     final casingColor = casingColorFor(isDark);
     final options = <PolylineAnnotationOptions>[];
-    for (final mode in const [SegmentMode.walk, SegmentMode.matatu]) {
+    for (final mode in const [
+      SegmentMode.walk,
+      SegmentMode.matatu,
+      SegmentMode.car,
+    ]) {
       for (final run in runs) {
         if (run.coords.length < 2 || run.mode != mode) continue;
         options.add(PolylineAnnotationOptions(
           lineColor: routeColor.toARGB32(),
-          lineWidth: mode == SegmentMode.matatu ? rideWidth : walkWidth,
+          lineWidth: mode == SegmentMode.walk ? walkWidth : rideWidth,
           lineOpacity: 1.0,
           // The border is drawn under the fill, so this is the mode casing.
           lineBorderColor: casingColor.toARGB32(),

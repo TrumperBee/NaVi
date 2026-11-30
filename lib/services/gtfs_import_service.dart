@@ -280,6 +280,7 @@ class GtfsImportService {
       corridor: s.roadName,
       routes: s.routesServed,
       area: s.area.isEmpty ? null : s.area,
+      fullName: s.fullName,
       placeId: s.placeId,
     );
   }
@@ -335,6 +336,7 @@ class GtfsImportService {
         corridorId: corridorId,
         routeNumbers: s.routesServed,
         area: s.area.isEmpty ? null : s.area,
+        fullName: s.fullName,
         placeId: s.placeId,
       );
     }).toList();

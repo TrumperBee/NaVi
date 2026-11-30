@@ -143,6 +143,7 @@ class SeedData {
       StageModel(
         id: 'otc',
         name: 'OTC Bus Stop',
+        fullName: 'Overseas Trading Company Stage',
         lat: nairobiCoordinates["otc"]!["lat"]!,
         lng: nairobiCoordinates["otc"]!["lng"]!,
         corridor: 'CBD',

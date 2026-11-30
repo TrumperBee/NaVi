@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:navi_app/core/theme.dart';
 import 'package:navi_app/models/app_settings.dart';
 import 'package:navi_app/models/journey_record.dart';
+import 'package:navi_app/models/travel_mode.dart';
 import 'package:navi_app/services/database/local_storage_service.dart';
 import 'package:navi_app/services/location_service.dart';
 import 'package:navi_app/services/navigation_service.dart';
@@ -89,6 +90,13 @@ class SettingsService extends ChangeNotifier {
 
   bool get locationSharingEnabled => _locationSharingEnabled;
   String get defaultNavigationMode => _defaultNavigationMode;
+
+  /// Last travel mode chosen in the post-destination selector. Matatu is the
+  /// fallback for legacy/unknown stored values, so a fresh install still opens
+  /// the selector on the transit default.
+  TravelMode get lastTravelMode =>
+      TravelModeX.fromStorage(_defaultNavigationMode);
+
   String get routePreference => _routePreference;
   String get language => _language;
   bool get offlineModeEnabled => _offlineModeEnabled;
@@ -265,6 +273,11 @@ class SettingsService extends ChangeNotifier {
     _write(_kDefaultNavMode, mode);
     notifyListeners();
   }
+
+  /// Remembers the option the rider last picked so the next destination opens
+  /// with the same mode. Uses the existing `default_navigation_mode` slot.
+  void setLastTravelMode(TravelMode mode) =>
+      setDefaultNavigationMode(mode.storageName);
 
   void setRoutePreference(String preference) {
     if (_routePreference == preference) return;

@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import 'mapbox_config.dart';
+import 'mapbox_token_diagnostics.dart';
 
 /// One walking leg resolved against the real road network.
 class WalkingRoute {
@@ -55,16 +56,15 @@ class WalkingDirectionsService {
   static const double fallbackSpeedMs = 1.4;
 
   /// One log line per process for a missing token - a 6-leg journey must not
-  /// print the same warning six times.
-  static bool _missingTokenLogged = false;
-
-  /// Test hook: true once the missing-token warning has been emitted.
+  /// print the same warning six times. The flag is shared with the driving
+  /// service so asking for both options still prints it only once.
   @visibleForTesting
-  static bool get missingTokenLogged => _missingTokenLogged;
+  static bool get missingTokenLogged =>
+      MapboxTokenDiagnostics.missingTokenLogged;
 
   /// Test hook: reset the one-shot warning flag.
   @visibleForTesting
-  static void resetMissingTokenLog() => _missingTokenLogged = false;
+  static void resetMissingTokenLog() => MapboxTokenDiagnostics.reset();
 
   final String? _accessToken;
   final http.Client _client;
@@ -113,6 +113,7 @@ class WalkingDirectionsService {
       '$baseUrl/${_coord(from)};${_coord(to)}'
       '?geometries=geojson'
       '&overview=full'
+      '&alternatives=true'
       '&access_token=$token',
     );
 
@@ -155,8 +156,8 @@ class WalkingDirectionsService {
     return _resolvedToken ??= MapboxConfig.accessToken;
   }
 
-  /// Parses a Directions API body into a [WalkingRoute]. Returns null when the
-  /// payload has no usable route geometry.
+  /// Parses a Directions API body into a [WalkingRoute], keeping the shortest
+  /// usable alternative. Returns null when the payload has no usable geometry.
   WalkingRoute? _parse(String body, LatLng from, LatLng to) {
     final dynamic decoded;
     try {
@@ -168,38 +169,44 @@ class WalkingDirectionsService {
 
     final routes = decoded['routes'];
     if (routes is! List || routes.isEmpty) return null;
-    final first = routes.first;
-    if (first is! Map<String, dynamic>) return null;
 
-    final geometry = first['geometry'];
-    if (geometry is! Map<String, dynamic>) return null;
-    final coordinates = geometry['coordinates'];
-    if (coordinates is! List || coordinates.length < 2) return null;
+    WalkingRoute? shortest;
+    for (final rawRoute in routes) {
+      if (rawRoute is! Map<String, dynamic>) continue;
+      final geometry = rawRoute['geometry'];
+      if (geometry is! Map<String, dynamic>) continue;
+      final coordinates = geometry['coordinates'];
+      if (coordinates is! List || coordinates.length < 2) continue;
 
-    final points = <LatLng>[];
-    for (final raw in coordinates) {
-      if (raw is! List || raw.length < 2) continue;
-      final lng = (raw[0] as num).toDouble();
-      final lat = (raw[1] as num).toDouble();
-      points.add(LatLng(lat, lng));
+      final points = <LatLng>[];
+      for (final raw in coordinates) {
+        if (raw is! List || raw.length < 2) continue;
+        final lng = (raw[0] as num).toDouble();
+        final lat = (raw[1] as num).toDouble();
+        points.add(LatLng(lat, lng));
+      }
+      if (points.length < 2) continue;
+
+      // The API usually returns the requested endpoints, but a snapped start
+      // or end would leave a visible gap to the puck / pin. Pin them.
+      final pinned = _pinEndpoints(points, from, to);
+
+      final distance = (rawRoute['distance'] as num?)?.toDouble() ??
+          _pathLength(pinned);
+      final duration = (rawRoute['duration'] as num?)?.toDouble() ??
+          (distance / fallbackSpeedMs);
+
+      final candidate = WalkingRoute(
+        points: pinned,
+        distanceMeters: distance,
+        durationSeconds: duration,
+        approximate: false,
+      );
+      if (shortest == null || candidate.distanceMeters < shortest.distanceMeters) {
+        shortest = candidate;
+      }
     }
-    if (points.length < 2) return null;
-
-    // The API usually returns the requested endpoints, but a snapped start or
-    // end would leave a visible gap to the puck / pin. Pin them explicitly.
-    final pinned = _pinEndpoints(points, from, to);
-
-    final distance = (first['distance'] as num?)?.toDouble() ??
-        _pathLength(pinned);
-    final duration = (first['duration'] as num?)?.toDouble() ??
-        (distance / fallbackSpeedMs);
-
-    return WalkingRoute(
-      points: pinned,
-      distanceMeters: distance,
-      durationSeconds: duration,
-      approximate: false,
-    );
+    return shortest;
   }
 
   List<LatLng> _pinEndpoints(List<LatLng> points, LatLng from, LatLng to) {
@@ -227,12 +234,7 @@ class WalkingDirectionsService {
     );
   }
 
-  void _logMissingToken() {
-    if (_missingTokenLogged) return;
-    _missingTokenLogged = true;
-    debugPrint('[WALK] MAPBOX_TOKEN missing - walking legs fall back to '
-        'straight lines marked "Approximate route"');
-  }
+  void _logMissingToken() => MapboxTokenDiagnostics.logMissingTokenOnce();
 
   void _logFailure(LatLng from, LatLng to, String reason) {
     debugPrint('[WALK] directions failed (${_coord(from)} -> ${_coord(to)}): '

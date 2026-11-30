@@ -3,10 +3,13 @@ import 'package:flutter/material.dart';
 import '../../design/navi_colors.dart';
 import '../../design/navi_spacing.dart';
 import '../../design/navi_typography.dart';
+import '../../models/route_option.dart';
 import '../../models/transport_models.dart';
+import '../../models/travel_mode.dart';
 import '../../services/stage_route_summary.dart';
 import 'route_preview_data.dart';
 import 'route_preview_theme.dart';
+import 'travel_mode_selector.dart';
 
 /// Everything below the drag handle of the Route Preview sheet.
 ///
@@ -20,6 +23,9 @@ class RoutePreviewSheet extends StatelessWidget {
   final String destinationLabel;
   final String? stageName;
   final List<StageRouteSummary> stageRoutes;
+  final TravelMode selectedTravelMode;
+  final Map<TravelMode, RouteOption> routeOptions;
+  final ValueChanged<TravelMode>? onTravelModeChanged;
   final bool loading;
   final bool error;
   final ScrollController scrollController;
@@ -36,6 +42,9 @@ class RoutePreviewSheet extends StatelessWidget {
     required this.destinationLabel,
     this.stageName,
     this.stageRoutes = const [],
+    this.selectedTravelMode = TravelMode.matatu,
+    this.routeOptions = const <TravelMode, RouteOption>{},
+    this.onTravelModeChanged,
     required this.loading,
     required this.error,
     required this.scrollController,
@@ -110,6 +119,8 @@ class RoutePreviewSheet extends StatelessWidget {
       if (data.ride != null) data.ride!,
       if (data.lastWalk != null) data.lastWalk!,
     ];
+    final showModeSelector =
+        mode == RoutePreviewMode.destination && onTravelModeChanged != null;
 
     return AnimatedSwitcher(
       duration:
@@ -124,9 +135,11 @@ class RoutePreviewSheet extends StatelessWidget {
               _TintPill(
                 icon: mode == RoutePreviewMode.stage
                     ? Icons.directions_walk
-                    : data.hasRide
-                        ? Icons.directions_bus
-                        : Icons.directions_walk,
+                    : data.hasCar
+                        ? Icons.directions_car
+                        : data.hasRide
+                            ? Icons.directions_bus
+                            : Icons.directions_walk,
                 label: mode == RoutePreviewMode.stage
                     ? 'Walking'
                     : data.routeLabel ?? 'Route',
@@ -164,7 +177,15 @@ class RoutePreviewSheet extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(height: 16),
+          if (showModeSelector) ...[
+            const SizedBox(height: 12),
+            TravelModeSelector(
+              selected: selectedTravelMode,
+              options: routeOptions,
+              onChanged: onTravelModeChanged!,
+            ),
+          ],
+          const SizedBox(height: 12),
           _MetricsRow(metrics: metrics, isDark: isDark),
           if (data.approximateRoute) ...[
             const SizedBox(height: 10),
@@ -347,9 +368,11 @@ class _MetricColumn extends StatelessWidget {
         Row(
           children: [
             Icon(
-              metric.kind == RoutePreviewMetricKind.walk
-                  ? Icons.directions_walk
-                  : Icons.directions_bus,
+              switch (metric.kind) {
+                RoutePreviewMetricKind.walk => Icons.directions_walk,
+                RoutePreviewMetricKind.ride => Icons.directions_bus,
+                RoutePreviewMetricKind.drive => Icons.directions_car,
+              },
               size: 16,
               color: RoutePreviewTheme.emerald,
             ),
@@ -441,6 +464,7 @@ class _StartButton extends StatelessWidget {
     return SizedBox(
       height: 52,
       child: FilledButton.icon(
+        key: const Key('startJourneyButton'),
         onPressed: onPressed,
         icon: const Icon(Icons.play_arrow, color: Colors.white, size: 22),
         label: const Text(

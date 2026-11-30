@@ -1,4 +1,5 @@
 import 'package:navi_app/features/journey/models/journey_models.dart';
+import 'package:navi_app/utils/stage_instruction_text.dart';
 
 class MatatuAssistant {
   String getMessageForPhase(
@@ -11,25 +12,29 @@ class MatatuAssistant {
     double fare = 0.0,
     int elapsedMinutes = 0,
   }) {
+    final from = StageInstructionText.stageName(fromStage);
+    final to = StageInstructionText.stageName(toStage);
+    final target = StageInstructionText.stageName(destination);
+
     switch (phase) {
       case JourneyPhase.walkingToStage:
-        return 'Walk to $fromStage to board Route $routeNumber.';
+        return 'Walk to $from to board Route $routeNumber.';
       case JourneyPhase.waitingForMatatu:
         final fareStr = 'KES ${fare.toStringAsFixed(0)}';
-        return 'Board Route $routeNumber at $fromStage. Current fare: $fareStr.';
+        return '${StageInstructionText.boardRoute(routeNumber: routeNumber, destination: to)}. Current fare: $fareStr.';
       case JourneyPhase.riding:
         if (remainingStops <= 2 && remainingStops > 0) {
           return 'Prepare to alight in $remainingStops stop${remainingStops > 1 ? 's' : ''}.';
         }
-        return 'En route on Route $routeNumber. $remainingStops stops remaining to $toStage.';
+        return 'En route on Route $routeNumber. $remainingStops stops remaining to $to.';
       case JourneyPhase.approachingDestination:
-        return 'You are approaching $toStage. Prepare to alight.';
+        return 'You are approaching $to. Prepare to alight.';
       case JourneyPhase.alighting:
-        return 'Alight at $toStage. Walk ${_estimateWalkingDistance(destination, toStage)} to reach $destination.';
+        return 'Alight at $to. Walk ${_estimateWalkingDistance(target, to)} to reach $target.';
       case JourneyPhase.finalWalking:
-        return 'Walking to $destination. You\'re almost there!';
+        return 'Walking to $target. You\'re almost there!';
       case JourneyPhase.journeyComplete:
-        return 'You have arrived at $destination. Journey completed in ${elapsedMinutes} min.';
+        return 'You have arrived at $target. Journey completed in $elapsedMinutes min.';
       case JourneyPhase.beforeTravel:
         return 'Where would you like to go?';
     }

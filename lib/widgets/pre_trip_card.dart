@@ -199,9 +199,9 @@ class PreTripExtras {
     final key = _normSep(token);
     final core = _normSep(_nameCore(token));
     for (final stage in stages) {
-      if (_normSep(stage.id) == key) return stage.name;
+      if (_normSep(stage.id) == key) return stage.displayName;
       if (core.isNotEmpty && _normSep(_nameCore(stage.name)) == core) {
-        return stage.name;
+        return stage.displayName;
       }
     }
     return null;
@@ -609,6 +609,14 @@ class _PreTripCardState extends State<PreTripCard>
           sentence:
               'Walk ${_minutes(segment.estimatedDuration)} min to $target',
         ));
+      } else if (segment.mode == SegmentMode.car) {
+        final target = isLast ? 'your destination' : _alightTarget(segment);
+        rows.add(_TimelineRowData(
+          icon: Icons.directions_car,
+          color: AppConstants.nairobiGreen,
+          sentence:
+              'Drive ${_minutes(segment.estimatedDuration)} min to $target',
+        ));
       } else {
         final headsign = _extras?.headsigns[i];
         final routeNumber = segment.routeNumber ?? '';
@@ -730,7 +738,7 @@ class _PreTripCardState extends State<PreTripCard>
 
   String? _alightTarget(RouteSegment segment) {
     final stage = _stageById(segment.toStageId);
-    if (stage != null) return stage.name;
+    if (stage != null) return stage.displayName;
     const marker = ' to ';
     final label = segment.label;
     final index = label.lastIndexOf(marker);

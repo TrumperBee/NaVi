@@ -5,6 +5,7 @@ import 'package:navi_app/models/active_journey.dart';
 import 'package:navi_app/models/search_result.dart';
 import 'package:navi_app/models/route_segment.dart';
 import 'package:navi_app/models/fare_estimate.dart';
+import 'package:navi_app/models/travel_mode.dart';
 
 void main() {
   group('RouteBuilderService', () {
@@ -47,6 +48,37 @@ void main() {
     }
 
     group('build', () {
+      test('Walk mode bypasses the stage graph and carries no fare', () async {
+        final journey = await RouteBuilderService.build(
+          origin: kOffStageOrigin,
+          destination: railwaysDest(),
+          mode: TravelMode.walk,
+        );
+
+        expect(journey.segments.length, equals(1));
+        expect(journey.segments.single.mode, equals(SegmentMode.walk));
+        expect(journey.segments.single.label,
+            equals('Walk to Railways Bus Station'));
+        expect(journey.fareTotalKsh, equals(0));
+      });
+
+      test('Car mode is a direct leg with no route number or fare', () async {
+        final journey = await RouteBuilderService.build(
+          origin: kOffStageOrigin,
+          destination: railwaysDest(),
+          mode: TravelMode.car,
+        );
+
+        expect(journey.segments.length, equals(1));
+        expect(journey.segments.single.mode, equals(SegmentMode.car));
+        expect(journey.segments.single.routeNumber, isNull);
+        expect(journey.segments.single.fareEstimate, isNull);
+        expect(journey.fareTotalKsh, equals(0));
+        expect(journey.segments.single.startPoint, equals(kOffStageOrigin));
+        expect(journey.segments.single.endPoint.latitude,
+            closeTo(-1.2892, 1e-6));
+      });
+
       test('same corridor - returns 3 segments (walk, matatu, walk)', () async {
         final journey = await RouteBuilderService.build(
           origin: kOffStageOrigin,

@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:navi_app/models/app_settings.dart';
 import 'package:navi_app/models/journey_record.dart';
+import 'package:navi_app/models/travel_mode.dart';
 import 'package:navi_app/services/settings_service.dart';
 import 'package:navi_app/utils/distance_formatter.dart';
 
@@ -24,6 +25,7 @@ void main() {
       expect(service.locationSharingEnabled, true);
       expect(service.completedJourneys, 0);
       expect(service.totalKmTraveled, 0);
+      expect(service.lastTravelMode, TravelMode.matatu);
     });
 
     test('restores persisted values on load', () async {
@@ -64,6 +66,22 @@ void main() {
       expect(DistanceFormatter.currentUnit, DistanceUnit.mi);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('navi.settings.distance_unit'), 'mi');
+    });
+
+    test('last travel mode persists and accepts legacy values', () async {
+      final service = SettingsService();
+      await service.load();
+      service.setLastTravelMode(TravelMode.car);
+      expect(service.lastTravelMode, TravelMode.car);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('navi.settings.default_navigation_mode'), 'car');
+
+      SharedPreferences.setMockInitialValues({
+        'navi.settings.default_navigation_mode': 'driving',
+      });
+      final legacy = SettingsService();
+      await legacy.load();
+      expect(legacy.lastTravelMode, TravelMode.car);
     });
 
     test('setNotificationsEnabled gates proximity alerts', () async {

@@ -170,8 +170,8 @@ void main() {
 
       // ── 10. About shows the dynamic app version ───────────────────────────
       await tester.ensureVisible(find.text('About NaVi'));
-      await pumpUntil(tester, () => tester.any(find.text('Version 1.1.0')));
-      debugPrint('[MATRIX] 10. About lists version 1.1.0 (package_info_plus)');
+      await pumpUntil(tester, () => tester.any(find.text('Version 2.0.0')));
+      debugPrint('[MATRIX] 10. About lists version 2.0.0 (package_info_plus)');
 
       // ── 11. Back to Home ──────────────────────────────────────────────────
       await tester.pageBack();

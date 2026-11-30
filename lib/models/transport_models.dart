@@ -1,5 +1,7 @@
 import 'package:latlong2/latlong.dart';
 
+import 'package:navi_app/utils/stage_instruction_text.dart';
+
 // ==================== BASE NODE ====================
 class Node {
   final String id;
@@ -17,6 +19,13 @@ class Node {
   });
 
   LatLng get location => LatLng(lat, lng);
+
+  /// Rider-facing name. Plain nodes only have [name]; stage nodes override it
+  /// with their canonical `full_name` when one is available.
+  String get displayName => name;
+
+  /// Rider-facing corridor label. Only stage nodes carry one.
+  String? get displayCorridor => null;
 }
 
 // ==================== STAGE MODEL ====================
@@ -28,6 +37,11 @@ class StageModel extends Node {
   double? averageFare;
   int? totalReports;
   Map<String, dynamic>? fareHistory;
+
+  /// Canonical rider-facing stage name from the transport data. Null when the
+  /// source only carries a short name; [displayName] expands abbreviations via
+  /// the shared rules and falls back to [name].
+  String? fullName;
 
   /// Optional link to a named place (spec §1.2), kept on the cached shape so
   /// the one-time GTFS import's place links survive a relaunch. Additive:
@@ -46,8 +60,16 @@ class StageModel extends Node {
     this.averageFare,
     this.totalReports,
     this.fareHistory,
+    this.fullName,
     this.placeId,
   }) : super(type: 'stage');
+
+  @override
+  String get displayName =>
+      StageInstructionText.stageName(name, fullName: fullName);
+
+  @override
+  String get displayCorridor => StageInstructionText.corridor(corridor);
 
   // Convert to Map for Firestore
   Map<String, dynamic> toMap() {
@@ -63,6 +85,7 @@ class StageModel extends Node {
       'average_fare': averageFare,
       'total_reports': totalReports,
       'fare_history': fareHistory,
+      'full_name': fullName,
       'place_id': placeId,
     };
   }
@@ -80,6 +103,7 @@ class StageModel extends Node {
       averageFare: (map['average_fare'] as num?)?.toDouble(),
       totalReports: map['total_reports'],
       fareHistory: map['fare_history'] as Map<String, dynamic>?,
+      fullName: map['full_name'] as String?,
       placeId: map['place_id'] as String?,
     );
   }
@@ -395,7 +419,7 @@ class InstructionStep {
   final String instruction;
   final double distance;
   final int duration;
-  final String type; // 'walk', 'board', 'alight', 'transfer'
+  final String type; // 'walk', 'drive', 'board', 'alight', 'transfer'
   final String? icon;
   final Node? startNode;
   final Node? endNode;

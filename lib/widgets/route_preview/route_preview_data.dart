@@ -14,7 +14,7 @@ import '../pre_trip_card.dart' show PreTripExtras;
 enum RoutePreviewMode { destination, stage }
 
 /// Which icon a preview metric row uses.
-enum RoutePreviewMetricKind { walk, ride }
+enum RoutePreviewMetricKind { walk, ride, drive }
 
 /// One of the three metric columns: "8 min" with an optional "(650 m)" or
 /// "(12 stops)" bracket underneath.
@@ -59,8 +59,13 @@ class RoutePreviewData {
   final String? fareLabel;
 
   /// True when at least one leg was drawn as a straight-line fallback because
-  /// walking directions were unavailable. The sheet shows "Approximate route".
+  /// Mapbox walking or driving directions were unavailable. The sheet shows
+  /// "Approximate route".
   final bool approximateRoute;
+
+  /// True for a direct Car preview, so the sheet can show a car pill/icon
+  /// without treating the leg as a Matatu ride.
+  final bool hasCar;
 
   /// Stage mode only: real minutes to reach the stage, rounded exactly like the
   /// metric chip so the banner and the header never disagree.
@@ -78,6 +83,7 @@ class RoutePreviewData {
     required this.boardingStageName,
     required this.fareLabel,
     this.approximateRoute = false,
+    this.hasCar = false,
     this.stageWalkMinutes,
   });
 
@@ -131,6 +137,10 @@ class RoutePreviewData {
       for (var i = 0; i < journey.segments.length; i++)
         if (journey.segments[i].mode == SegmentMode.walk) i,
     ];
+    final carIndices = <int>[
+      for (var i = 0; i < journey.segments.length; i++)
+        if (journey.segments[i].mode == SegmentMode.car) i,
+    ];
 
     StageModel? firstRideStage;
     StageModel? lastRideStage;
@@ -143,13 +153,13 @@ class RoutePreviewData {
     String? boardingStageName;
     String? alightStageName;
     if (rideIndices.isNotEmpty) {
-      boardingStageName = firstRideStage?.name;
+      boardingStageName = firstRideStage?.displayName;
       if (boardingStageName == null && stageNodes.isNotEmpty) {
-        boardingStageName = stageNodes.first.name;
+        boardingStageName = stageNodes.first.displayName;
       }
-      alightStageName = lastRideStage?.name;
+      alightStageName = lastRideStage?.displayName;
       if (alightStageName == null && stageNodes.isNotEmpty) {
-        alightStageName = stageNodes.last.name;
+        alightStageName = stageNodes.last.displayName;
       }
     }
 
@@ -158,12 +168,14 @@ class RoutePreviewData {
         : rideIndices.isNotEmpty
             ? '${_nonEmpty(boardingStageName) ?? 'Start'} → '
                 '${_nonEmpty(alightStageName) ?? destinationLabel}'
-            : 'Walk to $destinationLabel';
+            : carIndices.isNotEmpty
+                ? 'Drive to $destinationLabel'
+                : 'Walk to $destinationLabel';
 
     String? subtitle;
     if (!stageMode) {
       for (final node in stageNodes) {
-        final corridor = asStage(node)?.corridor.trim() ?? '';
+        final corridor = asStage(node)?.displayCorridor ?? '';
         if (corridor.isNotEmpty) {
           subtitle = 'via $corridor';
           break;
@@ -209,16 +221,30 @@ class RoutePreviewData {
       );
     }
 
+    // A direct Car leg is the only leg, so its own API-reported numbers are the
+    // whole journey's numbers — no walking/ride columns are invented around it.
+    if (!stageMode && rideIndices.isEmpty && carIndices.isNotEmpty) {
+      ride = RoutePreviewMetric(
+        kind: RoutePreviewMetricKind.drive,
+        time: formatDuration(journey.totalEstimatedDuration),
+        detail: '(${DistanceFormatter.format(journey.totalDistanceMeters)})',
+      );
+    }
+
     final routeNumbers = <String>[];
     for (final number in selectedPath?.routeNumbers ?? const <String>[]) {
       if (number.isEmpty || number.toLowerCase() == 'walk') continue;
       if (!routeNumbers.contains(number)) routeNumbers.add(number);
     }
-    final routeLabel = stageMode || routeNumbers.isEmpty
-        ? 'Walking'
-        : routeNumbers.length == 1
-            ? 'Route ${routeNumbers.first}'
-            : 'Route ${routeNumbers.first} +${routeNumbers.length - 1}';
+    final routeLabel = stageMode || carIndices.isNotEmpty
+        ? (carIndices.isNotEmpty && !stageMode ? 'Driving' : 'Walking')
+        : rideIndices.isEmpty
+            ? 'Walking'
+            : routeNumbers.isEmpty
+                ? 'Walking'
+                : routeNumbers.length == 1
+                    ? 'Route ${routeNumbers.first}'
+                    : 'Route ${routeNumbers.first} +${routeNumbers.length - 1}';
 
     // HARD RULE: never surface a KSh 0 ride fare.
     final fareLabel =
@@ -246,6 +272,7 @@ class RoutePreviewData {
       boardingStageName: stageMode ? null : boardingStageName,
       fareLabel: fareLabel,
       approximateRoute: journey.hasApproximateSegment,
+      hasCar: carIndices.isNotEmpty,
       stageWalkMinutes: stageWalkMinutes,
     );
   }
@@ -321,7 +348,7 @@ class RoutePreviewAlternative {
     }
     final title = boardingNode == null
         ? 'Walk to $destinationLabel'
-        : '${boardingNode.name} → $destinationLabel';
+        : '${boardingNode.displayName} → $destinationLabel';
 
     return RoutePreviewAlternative(
       option: option,

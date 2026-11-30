@@ -39,15 +39,15 @@ class NaviColors {
   static const routeBlue = Color(0xFF1A73E8);
 
   /// Route line, dark mode. Spec token: lifted over the night map.
-  static const routeBlueDark = Color(0xFF4C8DF6);
+  static const routeBlueDark = Color(0xFF4D94FF);
 
-  /// Route casing under the light-mode line. White keeps the ride readable
-  /// without fighting the day map's pale road fills.
+  /// Route casing under the line. White keeps the ride readable in both
+  /// light and dark mode; the blue stroke is drawn on top of this casing.
   static const routeCasingLight = Color(0xFFFFFFFF);
 
-  /// Route casing under the dark-mode line. Near-black separates the ride from
-  /// the night map's dark roads (spec token).
-  static const routeCasingDark = Color(0xFF12161C);
+  /// Dark mode uses the same white casing as light mode — one line style
+  /// everywhere, with only the blue tone lifted for the night map.
+  static const routeCasingDark = Color(0xFFFFFFFF);
 
   /// Proximity alerts.
   static const alertAmber = Color(0xFFF59E0B);

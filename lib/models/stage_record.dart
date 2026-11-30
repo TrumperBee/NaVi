@@ -10,6 +10,10 @@ class StageRecord {
   final double popularityScore;
   final DateTime lastUpdated;
 
+  /// Canonical rider-facing stage name from the source data. Null when only a
+  /// short name is available; display code expands it via the shared rules.
+  final String? fullName;
+
   /// Optional link to a named place (spec §1.2) this stage belongs to, e.g.
   /// the "Roysambu" place id on the "Roysambu Stage" stop. Null for stops with
   /// no unambiguous place. Additive and nullable on purpose: older cached
@@ -26,6 +30,7 @@ class StageRecord {
     required this.county,
     required this.routesServed,
     this.popularityScore = 0.0,
+    this.fullName,
     this.placeId,
     DateTime? lastUpdated,
   }) : lastUpdated = lastUpdated ?? DateTime.now();
@@ -41,6 +46,7 @@ class StageRecord {
       'county': county,
       'routes_served': routesServed,
       'popularity_score': popularityScore,
+      'full_name': fullName,
       'place_id': placeId,
       'last_updated': lastUpdated.toIso8601String(),
     };
@@ -57,6 +63,7 @@ class StageRecord {
       county: map['county'] ?? 'Nairobi',
       routesServed: List<String>.from(map['routes_served'] ?? map['routes'] ?? []),
       popularityScore: (map['popularity_score'] as num?)?.toDouble() ?? 0.0,
+      fullName: map['full_name'] as String?,
       placeId: map['place_id'] as String?,
       lastUpdated: map['last_updated'] != null
           ? DateTime.parse(map['last_updated'])
@@ -75,6 +82,7 @@ class StageRecord {
       county: map['county'] ?? 'Nairobi',
       routesServed: List<String>.from(map['routes'] ?? map['routes_served'] ?? []),
       popularityScore: (map['popularity_score'] as num?)?.toDouble() ?? 0.0,
+      fullName: map['full_name'] as String?,
       placeId: map['place_id'] as String?,
       lastUpdated: map['last_updated'] != null
           ? (map['last_updated'] as dynamic).toDate()
@@ -91,6 +99,7 @@ class StageRecord {
     String? county,
     List<String>? routesServed,
     double? popularityScore,
+    String? fullName,
     String? placeId,
     DateTime? lastUpdated,
   }) {
@@ -104,6 +113,7 @@ class StageRecord {
       county: county ?? this.county,
       routesServed: routesServed ?? this.routesServed,
       popularityScore: popularityScore ?? this.popularityScore,
+      fullName: fullName ?? this.fullName,
       placeId: placeId ?? this.placeId,
       lastUpdated: lastUpdated ?? this.lastUpdated,
     );

@@ -37,6 +37,12 @@ void main() {
       expect(byId.values.every((count) => count == 1), isTrue);
     });
 
+    test('bundled abbreviated stages carry a display full_name', () {
+      final ska = result.stages.firstWhere((s) => s.stageId == 'ska');
+      expect(ska.stageName, 'S.K.A.');
+      expect(ska.fullName, 'Landimawe Stage');
+    });
+
     test('expands routes into per-direction records with names resolved', () {
       expect(result.routes.length, 271);
       expect(result.routeSourceCount, 136);
@@ -211,7 +217,7 @@ void main() {
       final ride = journey.segments
           .firstWhere((s) => s.mode == SegmentMode.matatu);
       expect(ride.label, startsWith('Ride Route '));
-      expect(ride.label, endsWith(end.name));
+      expect(ride.label, endsWith('Overseas Trading Company Stage'));
       // ignore: avoid_print (diagnostic evidence)
       print('[GTFS:test] 100 Kiambu->OTC -> ${journey.segments.map((s) => '${s.label} '
           '[${s.distanceMeters.round()}m, ~${s.estimatedDuration.inMinutes}min]').join(' | ')}');
