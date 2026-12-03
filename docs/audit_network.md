@@ -62,7 +62,9 @@ All 136 route numbers serve more than one stop (e.g. route `114R` serves 125 sto
 
 ### Stage pairs within 400 m
 
-A full O(n²) scan over 2,773 stages (~3.8 million pairs) was launched as a background process and had not completed at the time of writing. Manual inspection of the GTFS data confirms many near-coincident stage pairs:
+A full O(n²) scan over all 2,773 stages (~3.8 million pairs) completed: **8,363 stage pairs are within 400 m of each other**. These near-coincident pairs are the de-facto transfer points, but the planner does not use them as explicit edges — it relies on the 800 m corridor-proximity heuristic instead.
+
+Manual spot-checks of close pairs:
 
 | Stage pair | Approx. distance |
 | --- | --- |
@@ -70,8 +72,6 @@ A full O(n²) scan over 2,773 stages (~3.8 million pairs) was launched as a back
 | `makadara-dc` (-1.296532, 36.862705) / `makadara-dc_jogoo_road` (-1.296655, 36.862151) | ~50 m |
 | `chiromo_stage` (-1.271116, 36.807257) / `chiromo_1` (-1.272786, 36.808904) | ~200 m |
 | `chiromo_flyover` (-1.272487, 36.803730) / `chiromo_campus_flyover` (-1.272553, 36.803893) | ~20 m |
-
-The count of sub-400 m pairs is non-trivial and would need the background scan to complete for an exact number. These near-coincident pairs are the de-facto transfer points, but the planner does not use them as explicit edges — it relies on the 800 m corridor-proximity heuristic instead.
 
 ---
 
