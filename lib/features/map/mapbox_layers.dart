@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:navi_app/models/transport_models.dart';
+import '../../design/navi_colors.dart';
 import 'mapbox_map_manager.dart';
 
 /// Helper methods that apply map annotations through MapboxMapManager.
@@ -46,7 +47,7 @@ class MapboxLayers {
     MapboxMapManager manager,
     List<LatLng> points, {
     List<LatLng>? traveledPoints,
-    Color color = Colors.blue,
+    Color color = NaviColors.routeBlueDefault,
     double width = 5.0,
     Color? casingColor,
     double? casingWidth,

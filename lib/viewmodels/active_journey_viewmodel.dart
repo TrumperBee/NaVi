@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
@@ -10,31 +11,38 @@ import 'package:navi_app/models/route_segment.dart';
 import 'package:navi_app/models/search_result.dart';
 import 'package:navi_app/models/travel_mode.dart';
 import 'package:navi_app/services/distance_calculator.dart';
+import 'package:navi_app/services/driving_directions_service.dart';
 import 'package:navi_app/services/gps_jitter_filter.dart';
 import 'package:navi_app/services/location_service.dart';
 import 'package:navi_app/services/proximity_alert_service.dart';
-import 'package:navi_app/services/route_builder_service.dart';
+import 'package:navi_app/services/journey_planner_service.dart';
 import 'package:navi_app/services/polyline_renderer.dart';
 import 'package:navi_app/services/tts_service.dart';
+import 'package:navi_app/services/walking_directions_service.dart';
 import 'package:navi_app/features/map/mapbox_map_manager.dart';
 
 class ActiveJourneyViewModel extends ChangeNotifier {
   final MapboxMapManager _mapManager;
   final PolylineRendererService _polylineRenderer;
   final ProximityAlertService _proximityService;
+  final WalkingDirectionsService _walkingDirectionsService;
+  final DrivingDirectionsService _drivingDirectionsService;
 
   ActiveJourney? _activeJourney;
   String _currentInstruction = '';
   StreamSubscription<Position>? _positionSubscription;
-  final GpsJitterFilter _positionFilter = GpsJitterFilter();
+  final GpsFilter _positionFilter = GpsFilter();
   bool _isJourneyActive = false;
   Timer? _instructionUpdateTimer;
   int _lastSegmentIndex = -1;
+  DateTime? _lastRerouteAt;
+  bool _rerouteInFlight = false;
 
   /// Throttle for route-ahead camera flights. The home screen's older 12 m
   /// recentre is deliberately ignored while navigation owns the camera.
   LatLng? _lastCameraTarget;
   bool? _lastCameraRiding;
+  Timer? _cameraRetryTimer;
 
   String? _originLabel;
   String? _destinationLabel;
@@ -45,9 +53,16 @@ class ActiveJourneyViewModel extends ChangeNotifier {
   /// Never fired for cancelled trips.
   ValueChanged<JourneyRecord>? onJourneyCompleted;
 
-  ActiveJourneyViewModel(this._mapManager)
-      : _polylineRenderer = PolylineRendererService(_mapManager),
-        _proximityService = ProximityAlertService();
+  ActiveJourneyViewModel(
+    this._mapManager, {
+    WalkingDirectionsService? walkingDirectionsService,
+    DrivingDirectionsService? drivingDirectionsService,
+  })  : _polylineRenderer = PolylineRendererService(_mapManager),
+        _proximityService = ProximityAlertService(),
+        _walkingDirectionsService =
+            walkingDirectionsService ?? WalkingDirectionsService(),
+        _drivingDirectionsService =
+            drivingDirectionsService ?? DrivingDirectionsService();
 
   ActiveJourney? get activeJourney => _activeJourney;
   String get currentInstruction => _currentInstruction;
@@ -85,7 +100,7 @@ class ActiveJourneyViewModel extends ChangeNotifier {
     // Build the journey in the mode the rider actually chose. Without this,
     // a Walk/Car preview that skipped its confirmed build would silently fall
     // back to the Matatu stage graph.
-    final journey = await RouteBuilderService.build(
+    final journey = await JourneyPlannerService.build(
       origin: origin,
       destination: destination,
       mode: mode,
@@ -104,6 +119,7 @@ class ActiveJourneyViewModel extends ChangeNotifier {
     String? originLabel,
     String? destinationLabel,
   }) async {
+    debugPrint('[ACTIVE_NAV] enter startJourneyWith');
     _activeJourney = journey;
     _isJourneyActive = true;
     _positionFilter.reset();
@@ -153,7 +169,7 @@ class ActiveJourneyViewModel extends ChangeNotifier {
     _positionSubscription?.cancel();
     _positionSubscription = LocationService()
         .startLiveTracking(
-          distanceFilter: GpsJitterFilter.defaultMinimumDistanceMeters,
+          distanceFilter: GpsFilter.defaultMinimumDistanceMeters,
         )
         .listen(_onPositionUpdate);
   }
@@ -165,6 +181,9 @@ class ActiveJourneyViewModel extends ChangeNotifier {
     _startPositionTracking();
   }
 
+  @visibleForTesting
+  void handlePositionUpdateForTest(Position position) => _onPositionUpdate(position);
+
   void _onPositionUpdate(Position position) {
     if (!_isJourneyActive || _activeJourney == null) return;
 
@@ -172,7 +191,8 @@ class ActiveJourneyViewModel extends ChangeNotifier {
     // Ignore fixes that only reflect GPS jitter. The native puck is the only
     // mark allowed to follow the live stream, and even it should not twitch on
     // sub-5m noise.
-    if (!_positionFilter.shouldAccept(latLng)) return;
+    if (!_positionFilter.shouldAccept(position)) return;
+    _mapManager.updateUserLocation(position);
     _activeJourney!.updatePosition(latLng);
 
     // Update polyline rendering: the blue line is rebuilt from the user's new
@@ -182,6 +202,7 @@ class ActiveJourneyViewModel extends ChangeNotifier {
 
     // Keep the next stretch of route framed and the camera north-up.
     _updateNavigationCamera();
+    unawaited(_maybeReroute(latLng));
 
     // Check proximity alerts
     _proximityService.checkProximity(latLng);
@@ -200,6 +221,99 @@ class ActiveJourneyViewModel extends ChangeNotifier {
     if (_activeJourney!.isComplete) {
       _completeJourney();
     }
+  }
+
+  static const double _offRouteThresholdMeters = 40;
+  static const Duration _rerouteCooldown = Duration(seconds: 15);
+
+  Future<void> _maybeReroute(LatLng user) async {
+    final journey = _activeJourney;
+    if (!_isJourneyActive || journey == null || _rerouteInFlight) return;
+    final segment = journey.currentSegment;
+    if (segment == null) return;
+    if (segment.mode != SegmentMode.walk && segment.mode != SegmentMode.car) return;
+
+    final remaining = PolylineRendererService.remainingCoordinatesFromUser(journey);
+    if (remaining.length < 2) return;
+    final distance = _distanceToPolylineMeters(user, remaining);
+    if (distance <= _offRouteThresholdMeters) return;
+
+    final now = DateTime.now();
+    final last = _lastRerouteAt;
+    if (last != null && now.difference(last) < _rerouteCooldown) return;
+
+    _rerouteInFlight = true;
+    _lastRerouteAt = now;
+    try {
+      final rebuilt = await _rebuildCurrentSegmentFrom(user, segment);
+      final current = _activeJourney;
+      if (!_isJourneyActive || current == null) return;
+      final idx = current.currentSegmentIndex;
+      if (idx < 0 || idx >= current.segments.length) return;
+      if (current.segments[idx].mode != segment.mode) return;
+
+      final segments = List<RouteSegment>.of(current.segments);
+      segments[idx] = rebuilt;
+      current.segments = segments;
+      current.updatePosition(user);
+      await _polylineRenderer.updateCurrentSegment(current,
+          debugEvent: 'reroute');
+      _currentInstruction = _generateInstruction(current.currentSegment);
+      notifyListeners();
+    } finally {
+      _rerouteInFlight = false;
+    }
+  }
+
+  Future<RouteSegment> _rebuildCurrentSegmentFrom(
+      LatLng user, RouteSegment segment) async {
+    if (segment.mode == SegmentMode.car) {
+      final route = await _drivingDirectionsService.route(user, segment.endPoint);
+      return RouteSegment.car(
+        label: segment.label,
+        coordinates: route.points,
+        startPoint: user,
+        endPoint: segment.endPoint,
+        distanceMeters: route.distanceMeters,
+        estimatedDuration: Duration(seconds: route.durationSeconds.round()),
+        approximate: route.approximate,
+      );
+    }
+    final route = await _walkingDirectionsService.route(user, segment.endPoint);
+    return RouteSegment.walk(
+      label: segment.label,
+      coordinates: route.points,
+      startPoint: user,
+      endPoint: segment.endPoint,
+      distanceMeters: route.distanceMeters,
+      estimatedDuration: Duration(seconds: route.durationSeconds.round()),
+      approximate: route.approximate,
+    );
+  }
+
+  static double _distanceToPolylineMeters(LatLng point, List<LatLng> coords) {
+    var best = double.infinity;
+    final scale = math.cos(point.latitude * math.pi / 180).abs().clamp(0.01, 1.0);
+    final px = point.longitude * scale;
+    final py = point.latitude;
+    for (var i = 0; i < coords.length - 1; i++) {
+      final a = coords[i];
+      final b = coords[i + 1];
+      final ax = a.longitude * scale;
+      final ay = a.latitude;
+      final bx = b.longitude * scale;
+      final by = b.latitude;
+      final dx = bx - ax;
+      final dy = by - ay;
+      final denom = dx * dx + dy * dy;
+      final t = denom == 0
+          ? 0.0
+          : (((px - ax) * dx + (py - ay) * dy) / denom).clamp(0.0, 1.0);
+      final projected = LatLng(ay + dy * t, (ax + dx * t) / scale);
+      final dist = DistanceCalculator.distanceMeters(point, projected);
+      if (dist < best) best = dist;
+    }
+    return best.isFinite ? best : 0;
   }
 
   void _checkSegmentTransition() {
@@ -237,14 +351,40 @@ class ActiveJourneyViewModel extends ChangeNotifier {
         DistanceCalculator.distanceMeters(last, user) < 12) {
       return;
     }
-    _lastCameraTarget = user;
-    _lastCameraRiding = riding;
 
-    await _mapManager.followJourney(
+    if (!_mapManager.isReady) {
+      _scheduleNavigationCameraRetry();
+      return;
+    }
+
+    final ok = await _mapManager.followJourney(
       user,
       ahead: PolylineRendererService.pointsAhead(journey, meters: 300),
       riding: riding,
     );
+    if (ok) {
+      _cameraRetryTimer?.cancel();
+      _cameraRetryTimer = null;
+      _lastCameraTarget = user;
+      _lastCameraRiding = riding;
+    } else {
+      _scheduleNavigationCameraRetry();
+    }
+  }
+
+  void _scheduleNavigationCameraRetry() {
+    if (_cameraRetryTimer != null || !_isJourneyActive) return;
+    _cameraRetryTimer = Timer.periodic(const Duration(milliseconds: 120), (_) {
+      if (!_isJourneyActive || _activeJourney == null) {
+        _cameraRetryTimer?.cancel();
+        _cameraRetryTimer = null;
+        return;
+      }
+      if (!_mapManager.isReady) return;
+      _cameraRetryTimer?.cancel();
+      _cameraRetryTimer = null;
+      unawaited(_updateNavigationCamera(force: true));
+    });
   }
 
   void _updateProximityTarget() {
@@ -307,9 +447,12 @@ class ActiveJourneyViewModel extends ChangeNotifier {
 
   /// Cancel the current journey
   void cancelJourney() {
+    debugPrint('[ACTIVE_NAV] leave cancelJourney');
     _isJourneyActive = false;
     _positionSubscription?.cancel();
     _instructionUpdateTimer?.cancel();
+    _cameraRetryTimer?.cancel();
+    _cameraRetryTimer = null;
     _mapManager.setActiveNavigationMode(false);
     _polylineRenderer.clearJourney();
     _activeJourney = null;
@@ -330,8 +473,11 @@ class ActiveJourneyViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    debugPrint('[ACTIVE_NAV] leave dispose');
     _positionSubscription?.cancel();
     _instructionUpdateTimer?.cancel();
+    _cameraRetryTimer?.cancel();
+    _cameraRetryTimer = null;
     _mapManager.setActiveNavigationMode(false);
     _polylineRenderer.clearJourney();
     _proximityService.dispose();

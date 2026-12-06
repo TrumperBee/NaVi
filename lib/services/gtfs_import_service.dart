@@ -13,6 +13,7 @@ import 'package:navi_app/models/stage_record.dart';
 import 'package:navi_app/models/transport_models.dart';
 import 'package:navi_app/services/database/cache_manager.dart';
 import 'package:navi_app/services/place_registry.dart';
+import 'package:navi_app/services/route_shape_registry.dart';
 import 'package:navi_app/services/stage_registry.dart';
 import 'package:navi_app/utils/geo_utils.dart';
 
@@ -20,7 +21,7 @@ import 'package:navi_app/utils/geo_utils.dart';
 /// local persistence layer (the Hive boxes behind [CacheManager] that
 /// `StageDatabase` / `RouteDatabase` already read first).
 ///
-/// Runs once (guarded by the `navi.gtfs.imported_v1` shared-preference flag)
+/// Runs once (guarded by the `navi.gtfs.imported_v2` shared-preference flag)
 /// during startup, after Hive is initialised and before `runApp`. Nothing new
 /// is introduced: stages and routes are parsed into the app's own runtime
 /// models (`StageRecord` / `RouteRecord`), written through the existing
@@ -31,9 +32,15 @@ class GtfsImportService {
 
   static const String stagesAsset = 'assets/data/gtfs_import/stages.json';
   static const String routesAsset = 'assets/data/gtfs_import/routes.json';
+  static const String shapesAsset = 'assets/data/gtfs_import/route_shapes.json';
 
   /// Shared-preference flag that makes the import run exactly once.
-  static const String importFlagKey = 'navi.gtfs.imported_v1';
+  ///
+  /// Bumped from `v1` when ride geometry was added: existing installs rerun
+  /// the import so the shape registry is installed alongside their stages and
+  /// routes. The Hive writes are idempotent replacements, so no stage data is
+  /// lost.
+  static const String importFlagKey = 'navi.gtfs.imported_v2';
 
   /// Stages that are within this distance of a corridor polyline but carry no
   /// route-number corridor evidence get that corridor assigned geographically.
@@ -109,6 +116,12 @@ class GtfsImportService {
   /// stage/route source. Returns `true` when an import actually ran, `false`
   /// when it was skipped (already imported, or nothing to do).
   static Future<bool> loadBundledGtfsData({bool force = false}) async {
+    // Shapes are read-only geometry, not persisted into Hive. Load them on
+    // every start so the planner has them even when the one-time stage/route
+    // import is already flagged done. A failure leaves the planner on its
+    // corridor/straight-line fallbacks.
+    await loadRouteShapes();
+
     final prefs = await SharedPreferences.getInstance();
     if (!force && prefs.getBool(importFlagKey) == true) {
       print('[GTFS] bundle already imported — skipping');
@@ -160,6 +173,33 @@ class GtfsImportService {
 
     await prefs.setBool(importFlagKey, true);
     return true;
+  }
+
+  /// Loads and installs the bundled route geometry, independent of the
+  /// one-time stage/route import. Returns the installed registry, or null when
+  /// the asset is missing/malformed (the planner then falls back to corridor
+  /// geometry and finally a straight line).
+  static Future<RouteShapeRegistry?> loadRouteShapes() async {
+    try {
+      final routesJson = jsonDecode(await rootBundle.loadString(routesAsset));
+      final shapesJson = jsonDecode(await rootBundle.loadString(shapesAsset));
+      if (routesJson is! List || shapesJson is! Map<String, dynamic>) {
+        print('[GTFS] route shape assets have an unexpected format — '
+            'falling back to corridor geometry');
+        return null;
+      }
+      final registry = RouteShapeRegistry.fromJson(
+        routesJson: routesJson,
+        shapesJson: shapesJson,
+      );
+      RouteShapeRegistry.install(registry);
+      print('[GTFS] loaded ${registry.shapeCount} route-direction shapes');
+      return registry;
+    } catch (e) {
+      print('[GTFS] route shape load failed: $e — '
+          'falling back to corridor geometry');
+      return null;
+    }
   }
 
   /// Pure parse of the bundled assets — no Hive, no preferences, no global

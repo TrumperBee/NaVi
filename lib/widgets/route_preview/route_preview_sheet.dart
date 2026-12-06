@@ -121,6 +121,8 @@ class RoutePreviewSheet extends StatelessWidget {
     ];
     final showModeSelector =
         mode == RoutePreviewMode.destination && onTravelModeChanged != null;
+    final hasStageFrequency =
+        stageRoutes.any((summary) => summary.headwayText.trim().isNotEmpty);
 
     return AnimatedSwitcher(
       duration:
@@ -279,11 +281,24 @@ class RoutePreviewSheet extends StatelessWidget {
                   color: NaviColors.textSecondary(isDark),
                 ),
               )
-            else
+            else ...[
+              if (!hasStageFrequency) ...[
+                Text(
+                  StageRouteSummaries.noFrequencyText,
+                  key: const Key('stageFrequencyMissing'),
+                  style: TextStyle(
+                    fontFamily: NaviType.uiFontFamily,
+                    fontSize: 12,
+                    color: NaviColors.textSecondary(isDark),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
               for (var i = 0; i < stageRoutes.length; i++) ...[
                 if (i > 0) const SizedBox(height: 10),
                 _StageRouteCard(summary: stageRoutes[i], isDark: isDark),
               ],
+            ],
           ],
         ],
       ),
@@ -622,6 +637,8 @@ class _StageRouteCard extends StatelessWidget {
     final headsign = summary.headsign.trim();
     final showHeadsign =
         headsign.isNotEmpty && !headsign.toLowerCase().contains('not recorded');
+    final headway = summary.headwayText.trim();
+    final showHeadway = headway.isNotEmpty;
     return Container(
       key: ValueKey('stageRouteCard_${summary.routeNumber}'),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -655,16 +672,17 @@ class _StageRouteCard extends StatelessWidget {
                     ),
                   ),
                 if (showHeadsign) const SizedBox(height: 2),
-                Text(
-                  summary.headwayText,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: NaviType.uiFontFamily,
-                    fontSize: 12,
-                    color: NaviColors.textSecondary(isDark),
+                if (showHeadway)
+                  Text(
+                    headway,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: NaviType.uiFontFamily,
+                      fontSize: 12,
+                      color: NaviColors.textSecondary(isDark),
+                    ),
                   ),
-                ),
               ],
             ),
           ),

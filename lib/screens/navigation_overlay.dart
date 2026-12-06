@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/active_journey.dart';
+import '../models/route_segment.dart';
 import '../models/transport_models.dart';
+import '../services/walk_estimate_service.dart';
 import '../widgets/active_nav/active_nav_data.dart';
 import '../widgets/active_nav/active_nav_panel.dart';
 import '../widgets/active_nav/active_nav_theme.dart';
@@ -111,10 +115,46 @@ class _NavigationOverlayState extends State<NavigationOverlay> {
   final DraggableScrollableController _sheet = DraggableScrollableController();
   double? _extent;
 
+  /// Walking estimates for walk segments, keyed by segment index.
+  /// Used to keep Active Navigation consistent with the stage sheet and
+  /// Route Preview via WalkEstimateService.
+  final Map<int, WalkEstimate> _walkEstimates = {};
+  final List<StreamSubscription<WalkEstimate>> _walkEstimateSubscriptions = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWalkEstimates();
+  }
+
   @override
   void dispose() {
     _sheet.dispose();
+    for (final sub in _walkEstimateSubscriptions) {
+      sub.cancel();
+    }
     super.dispose();
+  }
+
+  Future<void> _loadWalkEstimates() async {
+    final segments = widget.journey.segments;
+    for (int i = 0; i < segments.length; i++) {
+      if (segments[i].mode != SegmentMode.walk) continue;
+      final segment = segments[i];
+      final sub = WalkEstimateService.shared
+          .estimate(segment.startPoint, segment.endPoint)
+          .listen((estimate) {
+        if (!mounted) return;
+        // Keep the journey's already-resolved road values until the service
+        // confirms them; otherwise every navigation start would flash the
+        // straight-line preview before snapping back.
+        if (!estimate.isRoadResult) return;
+        setState(() {
+          _walkEstimates[i] = estimate;
+        });
+      });
+      _walkEstimateSubscriptions.add(sub);
+    }
   }
 
   bool _handleExtent(double next) {
@@ -135,6 +175,7 @@ class _NavigationOverlayState extends State<NavigationOverlay> {
       journey: widget.journey,
       stages: widget.stages,
       extras: widget.extras,
+      walkEstimates: _walkEstimates.isEmpty ? null : _walkEstimates,
     );
 
     return LayoutBuilder(

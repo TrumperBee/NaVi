@@ -35,6 +35,10 @@ class AppSettings {
   final bool voiceGuidanceEnabled;
   final bool notificationsEnabled;
 
+  /// Use the GTFS journey planner instead of the corridor planner for Matatu
+  /// journeys. Defaults on; the corridor planner remains the fallback.
+  final bool useGtfsPlanner;
+
   const AppSettings({
     this.speedUnit = DistanceUnit.km,
     this.distanceUnit = DistanceUnit.km,
@@ -44,6 +48,7 @@ class AppSettings {
     this.highAccuracyMode = true,
     this.voiceGuidanceEnabled = true,
     this.notificationsEnabled = true,
+    this.useGtfsPlanner = true,
   });
 
   MapStyle get mapStyle => darkMode ? MapStyle.night : MapStyle.day;
@@ -57,6 +62,7 @@ class AppSettings {
     bool? highAccuracyMode,
     bool? voiceGuidanceEnabled,
     bool? notificationsEnabled,
+    bool? useGtfsPlanner,
   }) {
     return AppSettings(
       speedUnit: speedUnit ?? this.speedUnit,
@@ -67,6 +73,7 @@ class AppSettings {
       highAccuracyMode: highAccuracyMode ?? this.highAccuracyMode,
       voiceGuidanceEnabled: voiceGuidanceEnabled ?? this.voiceGuidanceEnabled,
       notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
+      useGtfsPlanner: useGtfsPlanner ?? this.useGtfsPlanner,
     );
   }
 
@@ -80,7 +87,8 @@ class AppSettings {
         preferWalkingPaths == other.preferWalkingPaths &&
         highAccuracyMode == other.highAccuracyMode &&
         voiceGuidanceEnabled == other.voiceGuidanceEnabled &&
-        notificationsEnabled == other.notificationsEnabled;
+        notificationsEnabled == other.notificationsEnabled &&
+        useGtfsPlanner == other.useGtfsPlanner;
   }
 
   @override
@@ -93,5 +101,6 @@ class AppSettings {
         highAccuracyMode,
         voiceGuidanceEnabled,
         notificationsEnabled,
+        useGtfsPlanner,
       );
 }

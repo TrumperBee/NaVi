@@ -101,6 +101,6 @@ class PlaceRecord {
 
 enum PlaceType { area, landmark, institution, building }
 
-enum PlaceSource { gtfsImport, contributor, mapboxGeocode }
+enum PlaceSource { gtfsImport, contributor, mapboxGeocode, osmImport }
 
 enum PlaceConfidence { verified, unverified, disputed }

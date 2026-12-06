@@ -14,7 +14,7 @@ There are **no explicit transfer edges** in the data model — no walking links 
 
 The planner is **corridor-anchored**, not graph-based: it picks the nearest route-carrying stage to the origin, then the destination-side stage, and rides corridor polyline slices between them. It allows **one corridor per ride leg** and falls back to a single-corridor ride plus a long walk when no transfer stage is within 800 m of the alighting corridor. There is **no explicit cap on the final walk** beyond the 1 m minimum to emit a walk leg. This explains the Makadara → Chiromo Campus case: Route 58 rides back toward CBD (~3.2 km), then a long walk (~3.2 km per the report) because Jogoo Road and Waiyaki Way share no transfer stage within 800 m.
 
-The string **"A matatu comes every 5-15 min right now"** is generated in `stage_route_summary.dart` from GTFS headway ranges and reworded to "Matatus come every 5-15 min" in `pre_trip_card.dart`. It is backed by frequency data: Route 58 has `peak_headway_min_range [5,5]` and `offpeak_headway_min_range [5,15]`; all 54 routes with headway data share this pattern.
+The string **"Usually every 5-15 min (estimate)"** is generated in `stage_route_summary.dart` from GTFS headway ranges and reworded to "Matatus usually come every 5-15 min (estimate)" in `pre_trip_card.dart`. It is backed by frequency data: Route 58 has `peak_headway_min_range [5,5]` and `offpeak_headway_min_range [5,15]`; all 54 routes with headway data share this pattern.
 
 Walking time/distance differs across screens because they use different sources: the stage sheet uses straight-line haversine at 1.4 m/s via `DistanceCalculator`; the Route Preview uses road-following Mapbox geometry; Active Navigation uses `ActiveJourney` aggregated segment values (which mix road-following ride geometry with straight-line walk fallbacks).
 
@@ -127,37 +127,37 @@ The route is chosen because it beats pure walking, but it is suboptimal: riding 
 
 ---
 
-## 5. "A matatu comes every 5-15 min right now" — origin and backup
+## 5. "Usually every 5-15 min (estimate)" — origin and backup
 
 ### Origin
 `lib/services/stage_route_summary.dart`:
 - `_headwaySentence(num low, num high)` (line 199):  
-  - If low == high: `'A matatu comes every ${low} min right now'`  
-  - Else: `'A matatu comes every ${low}-${high} min right now'`
-- `headwayTextForRange()` (line 193) calls `_headwaySentence` with the chosen `[low, high]` pair.
+  - If low == high: `'Usually every ${low} min (estimate)'`  
+  - Else: `'Usually every ${low}-${high} min (estimate)'`
+- `headwayTextForRange()` (line 193) calls `_headwaySentence` with the chosen `[low, high]` pair, and returns an empty string when the range is absent or malformed so a route card can omit the line.
 - `_chosenRange()` (line 218) picks `peak_headway_min_range` during Nairobi peak bands (06:30–09:30, 16:30–20:00 UTC+3) and `offpeak_headway_min_range` otherwise.
-- `noFrequencyText = 'Frequency not recorded yet'` (line 46) is returned when no headway range exists — **never** "coming soon".
+- `noFrequencyText = 'Frequency not recorded'` (line 46) is shown once at stage level when no serving route has headway data — **never** "coming soon".
 
 ### Rewording
 `lib/widgets/pre_trip_card.dart`:
-- `_rewordHeadway()` (line 136): regex `every ([\d.]+(?:-[\d.]+)?) min` extracts the range and rewords to `'Matatus come every ${range} min'`. Returns null when no range match.
+- `_rewordHeadway()` (line 136): regex `every ([\d.]+(?:-[\d.]+)?) min` extracts the range and rewords to `'Matatus usually come every ${range} min (estimate)'`. Returns null when no range match.
 
 ### Is it backed by frequencies data?
 **Yes.** `assets/data/gtfs_import/routes.json` carries `peak_headway_min_range` and `offpeak_headway_min_range` per route. Route 58 (`Ambassadeur-Jogoo Road-Buruburu`):
 - `peak_headway_min_range`: [5.0, 5.0]
 - `offpeak_headway_min_range`: [5.0, 15.0]
 
-**All 54 routes with headway data** share the identical pattern: peak [5,5], offpeak [5,15]. So the "5-15 min" sentence is a direct rendering of the off-peak headway range for essentially every route that has frequency data. Routes without headway data show "Frequency not recorded yet."
+**All 54 routes with headway data** share the identical pattern: peak [5,5], offpeak [5,15]. So the "5-15 min" sentence is a direct rendering of the off-peak headway range for essentially every route that has frequency data. Routes without headway data omit their per-route frequency line; a stage with no route data shows "Frequency not recorded" once.
 
 ### Every other hardcoded availability / wait-time string
 Searched across `lib/` — the only wait-time/frequency sentences are:
 
 | String | File | Line |
 | --- | --- | --- |
-| `'A matatu comes every ${low} min right now'` | `stage_route_summary.dart` | 201 |
-| `'A matatu comes every ${low}-${high} min right now'` | `stage_route_summary.dart` | 203 |
-| `'Frequency not recorded yet'` | `stage_route_summary.dart` | 46 |
-| `'Matatus come every ${range} min'` (reworded) | `pre_trip_card.dart` | 139 (return value) |
+| `'Usually every ${low} min (estimate)'` | `stage_route_summary.dart` | 201 |
+| `'Usually every ${low}-${high} min (estimate)'` | `stage_route_summary.dart` | 203 |
+| `'Frequency not recorded'` | `stage_route_summary.dart` | 46 |
+| `'Matatus usually come every ${range} min (estimate)'` (reworded) | `pre_trip_card.dart` | 139 (return value) |
 | `'destination not recorded yet'` | `stage_route_summary.dart` | 48 |
 
 No other hardcoded wait-time or availability strings were found. The `PredictionService` (`getPredictedWait`) is called on the Stage Details sheet but its output is not a hardcoded string.

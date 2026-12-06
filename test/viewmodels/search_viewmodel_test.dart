@@ -79,8 +79,8 @@ void main() {
     test('network failure keeps local stage matches and notes it', () async {
       final client = MockClient((_) async => throw Exception('offline'));
       final vm = buildViewModel(client);
-      // "Westlands" hits the local stage matcher ("Westlands Stage").
-      vm.updateQuery('Westlands');
+      // "Desai" has one local stage match, so the Mapbox fallback still runs.
+      vm.updateQuery('Desai');
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(vm.results, isNotEmpty);
 

@@ -131,12 +131,13 @@ class PreTripExtras {
     );
   }
 
-  /// "A matatu comes every 5-15 min right now" → "Matatus come every 5-15 min";
-  /// no band recorded (or any sentence without a range) → null.
+  /// "Usually every 5-15 min (estimate)" → "Matatus usually come every
+  /// 5-15 min (estimate)"; no band recorded (or any sentence without a range)
+  /// → null.
   static String? _rewordHeadway(String text) {
     final match = RegExp(r'every ([\d.]+(?:-[\d.]+)?) min').firstMatch(text);
     if (match == null) return null;
-    return 'Matatus come every ${match.group(1)} min';
+    return 'Matatus usually come every ${match.group(1)} min (estimate)';
   }
 
   /// Stage ids passed between a leg's two stages, taken from the ordered stage

@@ -41,9 +41,9 @@ class StageRouteSummaries {
 
   static const String routesAsset = 'assets/data/gtfs_import/routes.json';
 
-  /// Shown whenever headway data is missing for the current time band —
-  /// never "coming soon".
-  static const String noFrequencyText = 'Frequency not recorded yet';
+  /// Shown once at stage level when no serving route has headway data for the
+  /// current time band — never "coming soon".
+  static const String noFrequencyText = 'Frequency not recorded';
 
   static const String _destinationMissingText = 'destination not recorded yet';
 
@@ -188,20 +188,23 @@ class StageRouteSummaries {
             minutesOfDay <= _peakEveningEnd);
   }
 
-  /// `[low, high]` headway range → "A matatu comes every 5-15 min right now";
-  /// anything absent or malformed → [noFrequencyText].
+  /// `[low, high]` headway range → "Usually every 5-15 min (estimate)".
+  ///
+  /// Anything absent or malformed returns an empty string so a route card can
+  /// omit the frequency line instead of repeating a stage-level note on every
+  /// card.
   static String headwayTextForRange(dynamic range) {
     final pair = _rangePair(range);
-    if (pair == null) return noFrequencyText;
+    if (pair == null) return '';
     return _headwaySentence(pair.$1, pair.$2);
   }
 
   static String _headwaySentence(num low, num high) {
     if (low == high) {
-      return 'A matatu comes every ${_formatNumber(low)} min right now';
+      return 'Usually every ${_formatNumber(low)} min (estimate)';
     }
-    return 'A matatu comes every '
-        '${_formatNumber(low)}-${_formatNumber(high)} min right now';
+    return 'Usually every '
+        '${_formatNumber(low)}-${_formatNumber(high)} min (estimate)';
   }
 
   static String _formatNumber(num value) =>

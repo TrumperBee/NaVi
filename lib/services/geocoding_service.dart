@@ -76,7 +76,7 @@ class GeocodingService {
   /// real edge-of-metro places still resolve even if they fall outside the
   /// metro box, but Nairobi results are preferred. (A `bbox` param would be a
   /// hard filter and drop those places entirely.)
-  static const String _nairobiProximity = '36.8167,-1.2833';
+  static const LatLng _nairobiProximity = LatLng(-1.2833, 36.8167);
   static const int _timeoutSeconds = 5;
   static const int _maxRetries = 3;
 
@@ -98,17 +98,21 @@ class GeocodingService {
     return results.first;
   }
 
-  /// Forward-geocodes [query] against Mapbox, biased to Nairobi but never
-  /// hard-restricted to the metro box. Returns up to [limit] results.
+  /// Forward-geocodes [query] against Mapbox, biased to the rider's current
+  /// position when known (otherwise Nairobi CBD), but never hard-restricted to
+  /// the metro box. Results are limited to Kenya. Returns up to [limit] results.
   Future<List<GeocodingResult>> geocodeMultiple(String query,
-      {int limit = 5}) async {
+      {int limit = 5, LatLng? proximity}) async {
     if (query.trim().isEmpty) return [];
 
+    final bias = proximity ?? _nairobiProximity;
     final encodedQuery = Uri.encodeComponent(query.trim());
     final token = _accessToken;
     final url = Uri.parse(
       '$_baseUrl/$encodedQuery.json'
-      '?proximity=$_nairobiProximity'
+      '?proximity=${bias.longitude.toStringAsFixed(6)},'
+      '${bias.latitude.toStringAsFixed(6)}'
+      '&country=KE'
       '&limit=$limit'
       '&access_token=$token'
       '&autocomplete=true'

@@ -20,13 +20,19 @@ class PolylineSegmentRun {
   const PolylineSegmentRun({required this.mode, required this.coords});
 }
 
-/// Renders the journey polyline as ONE solid route style.
+/// Renders the journey polyline as solid per-mode strokes over a white casing.
 ///
-/// Both ride and walking legs use the mode's route blue (light `#1A73E8`,
-/// dark `#4D94FF`) over a white casing 4 dp wider: 7 dp for the ride and
-/// 6 dp for walks, with round caps and joins. Mapbox's annotation options
-/// expose width but not a dash array, so walk vs ride is communicated by
-/// weight, not by a fake dash pattern.
+/// Walking legs use the route blue (light `#1A73E8`, dark `#4D94FF`); ride
+/// legs (matatu or car) use the brand emerald `#00875A`. Every stroke sits on
+/// a white casing that is 4 dp wider in total (10 dp under a 6 dp walk,
+/// 11 dp under a 7 dp ride) and is white in BOTH themes.
+///
+/// The casing is its own annotation rather than Mapbox's `lineBorder*`
+/// properties: `line-border-width` is carved *into* `line-width`, so a 4 dp
+/// border on a 6 dp line leaves no fill and the route renders as a white
+/// outline only. Two annotations draw the casing first (stage 0) and the
+/// coloured stroke on top (stage 1), which is independent of the border
+/// implementation in any given Mapbox SDK release.
 ///
 /// [renderJourney] with [preview] = true renders the full confirmed route
 /// (used by the pre-trip overview); the non-preview mode keeps the
@@ -43,8 +49,16 @@ class PolylineRendererService {
   /// Route line weight, walking leg (dp).
   static const double walkWidth = 6.0;
 
-  /// The casing under every route line is this much wider than the line.
+  /// The casing under every route line is this much wider in total: the
+  /// casing annotation is `strokeWidth + casingExtraWidth`.
   static const double casingExtraWidth = 4.0;
+
+  /// Draw stage for the white casing. Lower stages paint first, so the
+  /// coloured stroke at [routeSortKey] always wins the overlap.
+  static const double casingSortKey = 0.0;
+
+  /// Draw stage for the coloured route stroke.
+  static const double routeSortKey = 1.0;
 
   final MapboxMapManager _mapManager;
 
@@ -55,11 +69,35 @@ class PolylineRendererService {
   PolylineRendererService(this._mapManager, {this.isDark = false});
 
   /// Route blue: the light-mode tone by day, the lifted tone at night.
+  ///
+  /// Still used by the legacy connector line, which is always a walk / road
+  /// approach rather than a mode-coloured journey stroke.
   static Color routeColorFor(bool isDark) =>
       isDark ? NaviColors.routeBlueDark : NaviColors.routeBlue;
 
-  /// Casing under the route line. White in both themes, so the blue stroke
-  /// reads as one solid line with a clean outline on any map style.
+  /// Stroke colour for one leg: blue for walking, emerald for any ride
+  /// (matatu or car), so a transit leg is distinguishable from the walk to
+  /// and from it.
+  static Color routeColorForMode(SegmentMode mode, {required bool isDark}) {
+    switch (mode) {
+      case SegmentMode.walk:
+        return routeColorFor(isDark);
+      case SegmentMode.matatu:
+      case SegmentMode.car:
+        return NaviColors.transitGreen;
+    }
+  }
+
+  /// Stroke weight for one leg: walks are lighter than rides.
+  static double strokeWidthFor(SegmentMode mode) =>
+      mode == SegmentMode.walk ? walkWidth : rideWidth;
+
+  /// Width of the white casing annotation under [mode]'s stroke.
+  static double casingWidthFor(SegmentMode mode) =>
+      strokeWidthFor(mode) + casingExtraWidth;
+
+  /// Casing under the route line. White in both themes, so the coloured
+  /// stroke reads as one solid line with a clean outline on any map style.
   static Color casingColorFor(bool isDark) =>
       isDark ? NaviColors.routeCasingDark : NaviColors.routeCasingLight;
 
@@ -104,7 +142,12 @@ class PolylineRendererService {
       final coordinates = option.geometry.coordinates
           .map((point) => '(${point.lat}, ${point.lng})')
           .join(' -> ');
-      return '${option.lineWidth}dp $coordinates';
+      final color = option.lineColor == null
+          ? 'null'
+          : '#${option.lineColor!.toRadixString(16).padLeft(8, '0').toUpperCase()}';
+      return '${option.lineWidth}dp color=$color '
+          'opacity=${option.lineOpacity ?? 1.0} '
+          'stage=${option.lineSortKey ?? 0.0} $coordinates';
     }).join(' | ');
     debugPrint('[ACTIVE_NAV_LINE] $event options=${options.length} $lines');
   }
@@ -131,7 +174,7 @@ class PolylineRendererService {
     final traveledCoords = journey.getTraveledCoordinates();
     if (traveledCoords.length >= 2) {
       options.add(PolylineAnnotationOptions(
-        lineColor: Colors.grey.toARGB32(),
+        lineColor: NaviColors.traveledRoute.toARGB32(),
         lineWidth: 4.0,
         lineOpacity: 0.5,
         lineJoin: LineJoin.ROUND,
@@ -270,13 +313,18 @@ class PolylineRendererService {
         from.longitude + (to.longitude - from.longitude) * t,
       );
 
-  /// Converts stitched runs into solid route annotations. Walking runs are
-  /// emitted first so the heavier ride stroke stays on top where the two meet.
+  /// Converts stitched runs into a white casing + coloured stroke per run.
+  /// Walking runs are emitted first so the heavier ride stroke stays on top
+  /// where the two meet.
+  ///
+  /// Each run produces exactly two annotations: the casing at
+  /// [casingSortKey] and the stroke at [routeSortKey]. `lineBorder*` is
+  /// deliberately left null — Mapbox insets that border into `lineWidth`, so
+  /// a border as thick as the old casing erased the whole coloured fill.
   static List<PolylineAnnotationOptions> _optionsForRuns(
     List<PolylineSegmentRun> runs, {
     required bool isDark,
   }) {
-    final routeColor = routeColorFor(isDark);
     final casingColor = casingColorFor(isDark);
     final options = <PolylineAnnotationOptions>[];
     for (final mode in const [
@@ -286,15 +334,22 @@ class PolylineRendererService {
     ]) {
       for (final run in runs) {
         if (run.coords.length < 2 || run.mode != mode) continue;
+        final geometry = _toLineString(run.coords);
         options.add(PolylineAnnotationOptions(
-          lineColor: routeColor.toARGB32(),
-          lineWidth: mode == SegmentMode.walk ? walkWidth : rideWidth,
+          lineColor: casingColor.toARGB32(),
+          lineWidth: casingWidthFor(mode),
           lineOpacity: 1.0,
-          // The border is drawn under the fill, so this is the mode casing.
-          lineBorderColor: casingColor.toARGB32(),
-          lineBorderWidth: casingExtraWidth,
           lineJoin: LineJoin.ROUND,
-          geometry: _toLineString(run.coords),
+          lineSortKey: casingSortKey,
+          geometry: geometry,
+        ));
+        options.add(PolylineAnnotationOptions(
+          lineColor: routeColorForMode(mode, isDark: isDark).toARGB32(),
+          lineWidth: strokeWidthFor(mode),
+          lineOpacity: 1.0,
+          lineJoin: LineJoin.ROUND,
+          lineSortKey: routeSortKey,
+          geometry: geometry,
         ));
       }
     }

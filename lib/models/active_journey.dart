@@ -3,7 +3,7 @@ import 'package:latlong2/latlong.dart';
 import 'route_segment.dart';
 
 class ActiveJourney {
-  final List<RouteSegment> segments;
+  List<RouteSegment> segments;
   int currentSegmentIndex;
   LatLng? currentPosition;
   double progressAlongCurrentSegment;

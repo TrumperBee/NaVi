@@ -3,15 +3,22 @@ import 'package:provider/provider.dart';
 import 'package:latlong2/latlong.dart' hide DistanceCalculator;
 
 import '../models/search_result.dart';
+import '../models/travel_mode.dart';
 import '../viewmodels/search_viewmodel.dart';
 import '../core/constants.dart';
 import '../design/navi_colors.dart';
 import '../utils/distance_formatter.dart';
 import '../services/distance_calculator.dart';
 
+typedef SearchDestinationSelected = void Function(
+  String label,
+  LatLng point, {
+  TravelMode? preferredMode,
+});
+
 class SearchOverlay extends StatefulWidget {
   final bool isTransportMode;
-  final Function(String, LatLng) onSelectDestination;
+  final SearchDestinationSelected onSelectDestination;
   final VoidCallback onClose;
 
   /// Current user position, used to show "distance from you" per result.
@@ -46,7 +53,10 @@ class _SearchOverlayState extends State<SearchOverlay> {
   }
 
   void _onTextChanged() {
-    context.read<SearchViewModel>().updateQuery(_searchController.text);
+    context.read<SearchViewModel>().updateQuery(
+          _searchController.text,
+          userLocation: widget.userPosition,
+        );
   }
 
   @override
@@ -152,9 +162,11 @@ class _SearchOverlayState extends State<SearchOverlay> {
                                 return _SearchResultTile(
                                   result: result,
                                   distanceToUserMeters: distanceToUser,
-                                  onTap: () => widget.onSelectDestination(
+                                  onSelect: (mode) =>
+                                      widget.onSelectDestination(
                                     result.resolvedLabel,
                                     LatLng(result.lat, result.lng),
+                                    preferredMode: mode,
                                   ),
                                 );
                               },
@@ -221,19 +233,23 @@ class _SearchResultTile extends StatelessWidget {
 
   /// Straight-line distance from the user to this result's resolved point.
   final double? distanceToUserMeters;
-  final VoidCallback onTap;
+
+  /// Null asks the caller to keep its remembered mode; an explicit Walk/Car
+  /// pref is used by the no-matatu actions below.
+  final void Function(TravelMode? mode) onSelect;
 
   const _SearchResultTile({
     required this.result,
     required this.distanceToUserMeters,
-    required this.onTap,
+    required this.onSelect,
   });
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isExactMatch = result.source == SearchResultSource.exactStage;
-    final isNoTransit = result.nearestStageName == 'No transit data nearby';
+    final isNoTransit =
+        result.nearestStageName == SearchResult.noMatatuRouteLabel;
     final hasCorridor = result.matchedCorridorName != null;
 
     return ListTile(
@@ -271,11 +287,15 @@ class _SearchResultTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            _buildSecondaryLine(isExactMatch, hasCorridor),
+            _buildSecondaryLine(isExactMatch, hasCorridor, isNoTransit),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-                color: NaviColors.textSecondary(isDark), fontSize: 12),
+              color: isNoTransit
+                  ? Colors.orange.shade700
+                  : NaviColors.textSecondary(isDark),
+              fontSize: 12,
+            ),
           ),
           if (result.routeNumbers.isNotEmpty)
             Padding(
@@ -301,9 +321,30 @@ class _SearchResultTile extends StatelessWidget {
                 )).toList(),
               ),
             ),
+          if (isNoTransit)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Wrap(
+                spacing: 4,
+                children: [
+                  _NoRouteAction(
+                    key: const ValueKey('searchWalkAction'),
+                    icon: Icons.directions_walk,
+                    label: 'Walk',
+                    onTap: () => onSelect(TravelMode.walk),
+                  ),
+                  _NoRouteAction(
+                    key: const ValueKey('searchCarAction'),
+                    icon: Icons.directions_car,
+                    label: 'Car',
+                    onTap: () => onSelect(TravelMode.car),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
-      isThreeLine: result.routeNumbers.isNotEmpty,
+      isThreeLine: result.routeNumbers.isNotEmpty || isNoTransit,
       trailing: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -330,7 +371,7 @@ class _SearchResultTile extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
             ),
             child: Text(
-              isExactMatch ? 'Stage' : (isNoTransit ? 'Place' : 'Place'),
+              isExactMatch ? 'Stage' : 'Place',
               style: TextStyle(
                 fontSize: 10,
                 fontWeight: FontWeight.bold,
@@ -344,11 +385,16 @@ class _SearchResultTile extends StatelessWidget {
           ),
         ],
       ),
-      onTap: onTap,
+      onTap: () => onSelect(isNoTransit ? TravelMode.walk : null),
     );
   }
 
-  String _buildSecondaryLine(bool isExactMatch, bool hasCorridor) {
+  String _buildSecondaryLine(
+    bool isExactMatch,
+    bool hasCorridor,
+    bool isNoTransit,
+  ) {
+    if (isNoTransit) return SearchResult.noMatatuRouteLabel;
     if (isExactMatch) {
       return result.routeNumbers.isNotEmpty
           ? 'Stage · ${result.routeNumbers.join(', ')} routes'
@@ -361,5 +407,34 @@ class _SearchResultTile extends StatelessWidget {
       return 'Near ${result.matchedCorridorName} corridor';
     }
     return 'Resolved place';
+  }
+}
+
+class _NoRouteAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _NoRouteAction({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton.icon(
+      onPressed: onTap,
+      icon: Icon(icon, size: 14),
+      label: Text(label),
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, 28),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        foregroundColor: Colors.orange.shade800,
+        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+      ),
+    );
   }
 }

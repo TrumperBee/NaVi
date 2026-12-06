@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../design/navi_marker_theme.dart';
 import '../models/active_journey.dart';
 import '../models/route_option.dart';
+import '../models/route_segment.dart';
 import '../models/transport_models.dart';
 import '../models/travel_mode.dart';
 import '../services/stage_route_summary.dart';
+import '../services/walk_estimate_service.dart';
 import '../widgets/pre_trip_card.dart' show PreTripExtras;
 import '../widgets/route_preview/route_preview_chrome.dart';
 import '../widgets/route_preview/route_preview_data.dart';
@@ -101,10 +105,62 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
       DraggableScrollableController();
   double? _extent;
 
+  /// Walking estimates keyed by segment index, from the shared
+  /// [WalkEstimateService]. The preview value arrives first, the road value
+  /// replaces it, so the same walk shows the same numbers here as on the stage
+  /// sheet and in Active Navigation.
+  final Map<int, WalkEstimate> _walkEstimates = {};
+  final List<StreamSubscription<WalkEstimate>> _walkSubscriptions = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _subscribeWalkEstimates();
+  }
+
+  @override
+  void didUpdateWidget(covariant RoutePreviewScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.journey, widget.journey)) {
+      _cancelWalkSubscriptions();
+      _walkEstimates.clear();
+      _subscribeWalkEstimates();
+    }
+  }
+
   @override
   void dispose() {
+    _cancelWalkSubscriptions();
     _sheetController.dispose();
     super.dispose();
+  }
+
+  void _subscribeWalkEstimates() {
+    final journey = widget.journey;
+    if (journey == null) return;
+    for (var i = 0; i < journey.segments.length; i++) {
+      final segment = journey.segments[i];
+      if (segment.mode != SegmentMode.walk) continue;
+      final sub = WalkEstimateService.shared
+          .estimate(segment.startPoint, segment.endPoint)
+          .listen((estimate) {
+        if (!mounted) return;
+        // The journey already carries resolved road values for this leg (it
+        // was built with the same walking-directions cache). Keep them until
+        // the service's road answer arrives instead of briefly downgrading
+        // the banner/panel to the straight-line preview.
+        if (!estimate.isRoadResult) return;
+        setState(() => _walkEstimates[i] = estimate);
+      });
+      _walkSubscriptions.add(sub);
+    }
+  }
+
+  void _cancelWalkSubscriptions() {
+    for (final sub in _walkSubscriptions) {
+      sub.cancel();
+    }
+    _walkSubscriptions.clear();
   }
 
   double _currentExtent(Size size, {required bool showModeSelector}) =>
@@ -168,6 +224,8 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
             selectedPath: widget.selectedPath,
             extras: widget.extras,
             stageMode: stageMode,
+            walkEstimates:
+                _walkEstimates.isEmpty ? null : Map.of(_walkEstimates),
           );
 
     final alternatives = <RoutePreviewAlternative>[

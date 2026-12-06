@@ -40,7 +40,8 @@ void main() {
       expect(results.first.secondaryLine, 'Nairobi CBD, Nairobi, Kenya');
       expect(results.first.coordinate.latitude, closeTo(-1.2921, 0.0001));
       expect(results.first.coordinate.longitude, closeTo(36.8219, 0.0001));
-      expect(requested!.queryParameters['proximity'], '36.8167,-1.2833');
+      expect(requested!.queryParameters['proximity'], '36.816700,-1.283300');
+      expect(requested!.queryParameters['country'], 'KE');
       expect(requested!.queryParameters.containsKey('bbox'), isFalse);
       expect(requested!.queryParameters['types'],
           'place,address,poi,neighborhood');

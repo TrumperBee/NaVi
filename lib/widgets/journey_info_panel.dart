@@ -159,7 +159,7 @@ class JourneyInfoPanel extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('REMAINING',
+              Text('Total',
                   style: NaviType.caption.copyWith(
                       color: NaviColors.textSecondary(isDark),
                       letterSpacing: 0.4)),

@@ -49,10 +49,14 @@ final List<dynamic> fixtureRoutes = [
   ),
   route(
     '34B',
-    directions: [direction('Jacaranda', ['ambassadeur'])],
+    directions: [
+      direction('Jacaranda', ['ambassadeur'])
+    ],
     noHeadways: true,
   ),
-  route('10', directions: [direction('Maringo', ['makadara_1'])]),
+  route('10', directions: [
+    direction('Maringo', ['makadara_1'])
+  ]),
   route(
     '58',
     directions: [
@@ -60,7 +64,9 @@ final List<dynamic> fixtureRoutes = [
       direction('Buruburu', ['makadara-dc']),
     ],
   ),
-  route('110AK', directions: [direction('Kitengela', ['makadara_2'])]),
+  route('110AK', directions: [
+    direction('Kitengela', ['makadara_2'])
+  ]),
   route(
     '26',
     directions: [
@@ -68,7 +74,9 @@ final List<dynamic> fixtureRoutes = [
       direction('Makadara', ['makadara-mwisho']),
     ],
   ),
-  route('40', directions: [direction('Umoja', ['unrelated_stage'])]),
+  route('40', directions: [
+    direction('Umoja', ['unrelated_stage'])
+  ]),
 ];
 
 List<String> rowNumbers(List<StageRouteSummary> rows) =>
@@ -107,51 +115,45 @@ void main() {
   });
 
   group('headwayTextForRange', () {
-    test('single-value range reads "every 5 min"', () {
+    test('single-value range reads "every 5 min (estimate)"', () {
       expect(
         StageRouteSummaries.headwayTextForRange([5, 5]),
-        'A matatu comes every 5 min right now',
+        'Usually every 5 min (estimate)',
       );
     });
 
-    test('range reads "every 5-15 min"', () {
+    test('range reads "every 5-15 min (estimate)"', () {
       expect(
         StageRouteSummaries.headwayTextForRange([5, 15]),
-        'A matatu comes every 5-15 min right now',
+        'Usually every 5-15 min (estimate)',
       );
     });
 
     test('reversed range is normalised', () {
       expect(
         StageRouteSummaries.headwayTextForRange([15, 5]),
-        'A matatu comes every 5-15 min right now',
+        'Usually every 5-15 min (estimate)',
       );
     });
 
     test('fractional values keep one decimal', () {
       expect(
         StageRouteSummaries.headwayTextForRange([5.5, 15]),
-        'A matatu comes every 5.5-15 min right now',
+        'Usually every 5.5-15 min (estimate)',
       );
     });
 
-    test('absent or malformed ranges fall back to the honest message', () {
-      expect(StageRouteSummaries.headwayTextForRange(null),
-          StageRouteSummaries.noFrequencyText);
-      expect(StageRouteSummaries.headwayTextForRange([]),
-          StageRouteSummaries.noFrequencyText);
-      expect(StageRouteSummaries.headwayTextForRange([5]),
-          StageRouteSummaries.noFrequencyText);
-      expect(StageRouteSummaries.headwayTextForRange(['5', '15']),
-          StageRouteSummaries.noFrequencyText);
-      expect(StageRouteSummaries.headwayTextForRange({'low': 5}),
-          StageRouteSummaries.noFrequencyText);
+    test('absent or malformed ranges yield no per-route text', () {
+      expect(StageRouteSummaries.headwayTextForRange(null), isEmpty);
+      expect(StageRouteSummaries.headwayTextForRange([]), isEmpty);
+      expect(StageRouteSummaries.headwayTextForRange([5]), isEmpty);
+      expect(StageRouteSummaries.headwayTextForRange(['5', '15']), isEmpty);
+      expect(StageRouteSummaries.headwayTextForRange({'low': 5}), isEmpty);
     });
   });
 
   group('summarize resolution', () {
-    test('exact stage id matches even when the hand route list is stale',
-        () {
+    test('exact stage id matches even when the hand route list is stale', () {
       final rows = StageRouteSummaries.summarize(
         routes: fixtureRoutes,
         stageId: 'ambassadeur',
@@ -210,7 +212,9 @@ void main() {
 
     test('a direction without a headsign falls back honestly', () {
       final routes = [
-        route('99', directions: [direction('', ['ambassadeur'])]),
+        route('99', directions: [
+          direction('', ['ambassadeur'])
+        ]),
       ];
       final rows = StageRouteSummaries.summarize(
         routes: routes,
@@ -241,8 +245,8 @@ void main() {
         now: nairobi(8, 0),
       );
 
-      expect(rows[0].headwayText, 'A matatu comes every 6-8 min right now');
-      expect(rows[1].headwayText, 'A matatu comes every 5 min right now');
+      expect(rows[0].headwayText, 'Usually every 6-8 min (estimate)');
+      expect(rows[1].headwayText, 'Usually every 5 min (estimate)');
     });
 
     test('off-peak instant uses off-peak ranges', () {
@@ -252,10 +256,10 @@ void main() {
         now: nairobi(12, 0),
       );
 
-      expect(rows[0].headwayText, 'A matatu comes every 10-15 min right now');
+      expect(rows[0].headwayText, 'Usually every 10-15 min (estimate)');
     });
 
-    test('a route without headways reports the honest fallback per row', () {
+    test('a route without headways contributes no per-row text', () {
       final rows = StageRouteSummaries.summarize(
         routes: fixtureRoutes,
         stageId: 'ambassadeur',
@@ -264,7 +268,7 @@ void main() {
 
       final withoutHeadways =
           rows.firstWhere((row) => row.routeNumber == '34B');
-      expect(withoutHeadways.headwayText, StageRouteSummaries.noFrequencyText);
+      expect(withoutHeadways.headwayText, isEmpty);
     });
   });
 
@@ -275,14 +279,14 @@ void main() {
         stageId: 'ambassadeur',
         now: nairobi(8, 0),
       );
-      expect(peak, 'A matatu comes every 5-8 min right now');
+      expect(peak, 'Usually every 5-8 min (estimate)');
 
       final offPeak = StageRouteSummaries.stageFrequencyText(
         routes: fixtureRoutes,
         stageId: 'ambassadeur',
         now: nairobi(12, 0),
       );
-      expect(offPeak, 'A matatu comes every 5-15 min right now');
+      expect(offPeak, 'Usually every 5-15 min (estimate)');
     });
 
     test('no serving routes means no frequency', () {
@@ -298,7 +302,10 @@ void main() {
 
     test('serving routes with no headways mean no frequency', () {
       final routes = [
-        route('99', directions: [direction('Kariobangi', ['ambassadeur'])],
+        route('99',
+            directions: [
+              direction('Kariobangi', ['ambassadeur'])
+            ],
             noHeadways: true),
       ];
       expect(
@@ -314,8 +321,7 @@ void main() {
 
   group('real GTFS bundle', () {
     final seedStages = SeedData.getStages();
-    final makadara =
-        seedStages.firstWhere((stage) => stage.id == 'makadara');
+    final makadara = seedStages.firstWhere((stage) => stage.id == 'makadara');
     final ambassadeur =
         seedStages.firstWhere((stage) => stage.id == 'ambassadeur');
 
@@ -325,7 +331,11 @@ void main() {
       for (final row in rows) {
         expect(row.routeNumber, isNotEmpty);
         expect(row.headsign, isNotEmpty);
-        expect(row.headwayText, isNotEmpty);
+        // Routes without a headway range deliberately leave the line empty;
+        // when one is present it must be labelled as an estimate.
+        if (row.headwayText.isNotEmpty) {
+          expect(row.headwayText, endsWith('(estimate)'));
+        }
       }
     });
 
@@ -335,8 +345,7 @@ void main() {
     });
 
     test('loadStageFrequency returns a non-empty sentence', () async {
-      final frequency =
-          await StageRouteSummaries.loadStageFrequency(makadara);
+      final frequency = await StageRouteSummaries.loadStageFrequency(makadara);
       expect(frequency, isNotEmpty);
     });
   });

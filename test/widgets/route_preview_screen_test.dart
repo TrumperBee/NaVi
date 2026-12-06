@@ -73,7 +73,8 @@ ActiveJourney _carJourney() => ActiveJourney(segments: [
       ),
     ]);
 
-Map<TravelMode, RouteOption> _routeOptions({TravelMode selected = TravelMode.matatu}) {
+Map<TravelMode, RouteOption> _routeOptions(
+    {TravelMode selected = TravelMode.matatu}) {
   return {
     for (final mode in TravelMode.values)
       mode: RouteOption(
@@ -114,7 +115,7 @@ PathOption _option({
 }
 
 const _extras = PreTripExtras(
-  headwayText: 'Matatus come every 5-15 min',
+  headwayText: 'Matatus usually come every 5-15 min (estimate)',
   headsigns: {1: 'Utawala'},
   stopCounts: {1: 12},
 );
@@ -214,7 +215,8 @@ void main() {
     expect(started, isTrue);
   });
 
-  testWidgets('destination mode: mode selector keeps the CTA visible at 360x640',
+  testWidgets(
+      'destination mode: mode selector keeps the CTA visible at 360x640',
       (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1.0;
@@ -232,12 +234,15 @@ void main() {
       mode: RoutePreviewMode.destination,
       journey: _rideJourney(),
       selectedPath: option,
-      pathOptions: [option, _option(
-        routeNumbers: const ['58'],
-        totalTime: 2160,
-        totalFare: 70,
-        description: 'Makadara Stage → Utawala via 58',
-      )],
+      pathOptions: [
+        option,
+        _option(
+          routeNumbers: const ['58'],
+          totalTime: 2160,
+          totalFare: 70,
+          description: 'Makadara Stage → Utawala via 58',
+        )
+      ],
       routeOptions: _routeOptions(),
       onTravelModeChanged: (mode) => picked = mode,
     )));
@@ -399,8 +404,7 @@ void main() {
     final stage = _stage('makadara', 'Makadara Stage');
     final journey = _walkJourney();
     final walkMinutes = (journey.walkDuration.inSeconds / 60).round();
-    final banner =
-        'About $walkMinutes min to reach this stage. '
+    final banner = 'About $walkMinutes min to reach this stage. '
         'Matatus from here are listed below.';
     final option = _option(
       routeNumbers: const ['walk'],
@@ -418,12 +422,12 @@ void main() {
         StageRouteSummary(
           routeNumber: '58',
           headsign: 'Buruburu',
-          headwayText: 'A matatu comes every 5-15 min right now',
+          headwayText: 'Usually every 5-15 min (estimate)',
         ),
         StageRouteSummary(
           routeNumber: '34',
           headsign: 'Utawala',
-          headwayText: StageRouteSummaries.noFrequencyText,
+          headwayText: '',
         ),
       ],
     )));
@@ -454,9 +458,10 @@ void main() {
     expect(find.text('Routes from this stage'), findsOneWidget);
     expect(find.text('Route 58'), findsOneWidget);
     expect(find.text('→ Buruburu'), findsOneWidget);
-    expect(
-        find.text('A matatu comes every 5-15 min right now'), findsOneWidget);
-    expect(find.text(StageRouteSummaries.noFrequencyText), findsOneWidget);
+    expect(find.text('Usually every 5-15 min (estimate)'), findsOneWidget);
+    // One route lacks headway data, but the stage itself has data, so the
+    // missing-output note must not appear.
+    expect(find.text(StageRouteSummaries.noFrequencyText), findsNothing);
 
     // The last card still has the full system inset + 24dp scroll padding
     // below it, so neither the rounded sheet edge nor the gesture bar clips it.
@@ -466,6 +471,53 @@ void main() {
       tester.getBottomRight(lastCard).dy,
       lessThanOrEqualTo(640 - 24 + 1),
     );
+  });
+
+  testWidgets(
+      'stage mode: a stage without frequency shows one note, not per card',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final option = _option(
+      routeNumbers: const ['walk'],
+      totalTime: 780,
+      totalFare: 0,
+      description: 'Walk to Makadara Stage',
+    );
+
+    await tester.pumpWidget(_wrap(_screen(
+      mode: RoutePreviewMode.stage,
+      journey: _walkJourney(),
+      selectedPath: option,
+      stage: _stage('makadara', 'Makadara Stage'),
+      stageRoutes: const [
+        StageRouteSummary(
+          routeNumber: '58',
+          headsign: 'Buruburu',
+          headwayText: '',
+        ),
+        StageRouteSummary(
+          routeNumber: '34',
+          headsign: 'Utawala',
+          headwayText: '',
+        ),
+      ],
+    )));
+    await tester.pump();
+
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -900));
+    await tester.pumpAndSettle();
+    final scrollState =
+        tester.state<ScrollableState>(find.byType(Scrollable).first);
+    scrollState.position.jumpTo(scrollState.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('stageFrequencyMissing')), findsOneWidget);
+    expect(find.text(StageRouteSummaries.noFrequencyText), findsOneWidget);
+    expect(find.textContaining('Usually every'), findsNothing);
+    expect(find.textContaining('right now'), findsNothing);
   });
 
   testWidgets('route preview publishes ambient brightness to marker chips',

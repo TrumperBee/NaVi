@@ -80,7 +80,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(harness(journeyAt(0)));
 
-    expect(find.text('REMAINING'), findsOneWidget);
+    expect(find.text('Total'), findsOneWidget);
     expect(find.text('DISTANCE'), findsOneWidget);
     expect(find.textContaining('min'), findsWidgets);
     expect(find.textContaining('m'), findsWidgets);

@@ -5,7 +5,7 @@ import '../models/active_journey.dart';
 import '../models/route_option.dart';
 import '../models/search_result.dart';
 import '../models/travel_mode.dart';
-import 'route_builder_service.dart';
+import 'journey_planner_service.dart';
 
 /// Builds the three post-destination-pick alternatives from one fixed origin.
 ///
@@ -24,7 +24,7 @@ class TravelModeOptionsService {
     final results = await Future.wait(
       TravelMode.values.map((mode) async {
         try {
-          final journey = await RouteBuilderService.build(
+          final journey = await JourneyPlannerService.build(
             origin: origin,
             destination: destination,
             mode: mode,

@@ -7,6 +7,7 @@ import 'package:navi_app/models/active_journey.dart';
 import 'package:navi_app/models/route_segment.dart';
 import 'package:navi_app/models/search_result.dart';
 import 'package:navi_app/models/travel_mode.dart';
+import 'package:navi_app/services/corridor_resolver.dart';
 import 'package:navi_app/services/driving_directions_service.dart';
 import 'package:navi_app/services/fare_calculator_service.dart';
 import 'package:navi_app/services/stage_registry.dart';
@@ -513,6 +514,33 @@ class RouteBuilderService {
   static bool _sameCoordinate(LatLng a, LatLng b) =>
       (a.latitude - b.latitude).abs() < 1e-5 &&
       (a.longitude - b.longitude).abs() < 1e-5;
+
+  /// Road-following fallback geometry for a planner ride.
+  ///
+  /// Prefers the corridor that declares [routeNumber]; when the GTFS number
+  /// has no corridor mapping, uses the corridor nearest [from]. Returns null
+  /// when no corridor is close enough, so the caller can draw a straight line.
+  static List<LatLng>? corridorGeometryForRide(
+    String routeNumber,
+    LatLng from,
+    LatLng to,
+  ) {
+    CorridorData? corridor;
+    for (final candidate in nairobiCorridors.values) {
+      if (candidate.routeNumbers.contains(routeNumber)) {
+        corridor = candidate;
+        break;
+      }
+    }
+    corridor ??= CorridorResolver.findNearestCorridor(
+      from.latitude,
+      from.longitude,
+    );
+    if (corridor == null) return null;
+
+    final slice = _getCorridorSlice(corridor, from, to);
+    return slice.length >= 2 ? slice : null;
+  }
 
   static String _getPrimaryRoute(StageData from, StageData to) {
     final commonRoutes = from.routeNumbers.where((r) => to.routeNumbers.contains(r)).toList();

@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../../models/active_journey.dart';
 import '../../models/route_segment.dart';
 import '../../models/transport_models.dart';
-import '../../services/distance_calculator.dart';
+import '../../services/distance_calculator.dart' as app_distance;
+import '../../services/walk_estimate_service.dart';
+import '../../services/polyline_renderer.dart';
 import '../../utils/distance_formatter.dart';
 import '../journey_info_panel.dart' show JourneyInfoPanel;
 import '../pre_trip_card.dart' show PreTripExtras;
@@ -86,10 +89,16 @@ class ActiveNavData {
   /// Clock time the estimates are anchored to. Injected in tests.
   final DateTime now;
 
+  /// Optional pre-computed walking estimates for walk segments, keyed by
+  /// segment index. When provided, these are used instead of segment data so
+  /// that all screens show the same walking numbers via WalkEstimateService.
+  final Map<int, WalkEstimate>? walkEstimates;
+
   ActiveNavData({
     required this.journey,
     this.stages = const [],
     this.extras,
+    this.walkEstimates,
     DateTime? now,
   }) : now = now ?? DateTime.now();
 
@@ -109,7 +118,7 @@ class ActiveNavData {
 
   /// Remaining time, rounded up so "40 s left" never reads "0 min" while the
   /// traveller is still moving.
-  Duration get remainingDuration => journey.remainingDuration;
+  Duration get remainingDuration => _remainingDuration();
 
   String get remainingTimeLabel {
     if (journey.isComplete) return '0 min';
@@ -117,13 +126,15 @@ class ActiveNavData {
     return '${math.max(1, minutes)} min';
   }
 
-  double get remainingDistanceMeters => journey.remainingDistanceMeters;
+  double get remainingDistanceMeters => _remainingDistanceMeters();
 
-  /// "8.7 km • Arrive 10:15 AM" — the arrival clock is now + remaining time.
+  /// "Total 8.7 km • Arrive 10:15 AM" — the panel total is deliberately
+  /// labelled "Total" so the instruction banner's smaller "distance to the
+  /// next action" figure is not mistaken for the whole trip.
   String get distanceAndArrivalLine {
     final distance = DistanceFormatter.format(remainingDistanceMeters);
     final arrival = formatClock(now.add(remainingDuration));
-    return '$distance • Arrive $arrival';
+    return 'Total $distance • Arrive $arrival';
   }
 
   /// Title beside the tinted tile: the route number while riding, "Walking"
@@ -260,7 +271,10 @@ class ActiveNavData {
               ? NavStepState.current
               : NavStepState.upcoming;
 
-      final full = segment.estimatedDuration;
+      final estimate = walkEstimates?[i];
+      final full = segment.mode == SegmentMode.walk && estimate != null
+          ? estimate.duration
+          : segment.estimatedDuration;
       final left = isCurrent
           ? Duration(
               seconds:
@@ -392,12 +406,106 @@ class ActiveNavData {
     return tail;
   }
 
-  /// Distance still to walk/ride on the current leg — from the live position
-  /// when one exists, otherwise the leg's own length.
+  /// Distance still to walk/ride on the current leg from the same trimmed
+  /// route the renderer draws.
   double _distanceToSegmentEnd(RouteSegment segment) {
-    final position = journey.currentPosition;
-    if (position == null) return segment.distanceMeters;
-    return DistanceCalculator.distanceMeters(position, segment.endPoint);
+    final index = journey.segments.indexOf(segment);
+    final estimate = index >= 0 ? (walkEstimates?[index]) : null;
+    if (estimate != null) {
+      if (journey.currentPosition == null) return estimate.distanceMeters;
+      final full = segmentLengthMeters(segment.coordinates);
+      if (full <= 0) return estimate.distanceMeters;
+      final remaining =
+          segmentLengthMeters(_remainingCoordinatesForSegment(segment));
+      return estimate.distanceMeters *
+          (remaining / full).clamp(0.0, 1.0);
+    }
+    if (journey.currentPosition == null) return segment.distanceMeters;
+    return segmentLengthMeters(_remainingCoordinatesForSegment(segment));
+  }
+
+  double _remainingDistanceMeters() {
+    if (journey.isComplete) return 0;
+    double total = 0;
+    for (int i = journey.currentSegmentIndex; i < journey.segments.length; i++) {
+      final segment = journey.segments[i];
+      if (segment.mode == SegmentMode.walk) {
+        final estimate = walkEstimates?[i];
+        final dist = estimate?.distanceMeters ?? segment.distanceMeters;
+        if (i == journey.currentSegmentIndex && segment.distanceMeters > 0) {
+          final remaining = segmentLengthMeters(
+                  _remainingCoordinatesForSegment(segment))
+              .clamp(0.0, segment.distanceMeters);
+          total += dist * (remaining / segment.distanceMeters);
+        } else {
+          total += dist;
+        }
+      } else {
+        if (i == journey.currentSegmentIndex) {
+          total += segmentLengthMeters(_remainingCoordinatesForSegment(segment));
+        } else {
+          total += segment.distanceMeters;
+        }
+      }
+    }
+    return total;
+  }
+
+  Duration _remainingDuration() {
+    if (journey.isComplete) return Duration.zero;
+    int seconds = 0;
+    for (int i = journey.currentSegmentIndex; i < journey.segments.length; i++) {
+      final segment = journey.segments[i];
+      if (segment.mode == SegmentMode.walk) {
+        final estimate = walkEstimates?[i];
+        final dur = estimate?.duration ?? segment.estimatedDuration;
+        if (i == journey.currentSegmentIndex) {
+          final totalDist = segment.distanceMeters;
+          if (totalDist <= 0) {
+            seconds += dur.inSeconds;
+          } else {
+            final remaining = segmentLengthMeters(
+                    _remainingCoordinatesForSegment(segment))
+                .clamp(0.0, totalDist);
+            seconds += (dur.inSeconds * (remaining / totalDist)).round();
+          }
+        } else {
+          seconds += dur.inSeconds;
+        }
+      } else {
+        final fullSeconds = segment.estimatedDuration.inSeconds;
+        if (i == journey.currentSegmentIndex) {
+          final total = segment.distanceMeters;
+          if (total <= 0) {
+            seconds += fullSeconds;
+          } else {
+            final remaining = segmentLengthMeters(
+                    _remainingCoordinatesForSegment(segment))
+                .clamp(0.0, total);
+            seconds += (fullSeconds * (remaining / total)).round();
+          }
+        } else {
+          seconds += fullSeconds;
+        }
+      }
+    }
+    return Duration(seconds: seconds);
+  }
+
+  List<LatLng> _remainingCoordinatesForSegment(RouteSegment segment) {
+    if (segment == journey.currentSegment) {
+      return PolylineRendererService.remainingCoordinatesFromUser(journey);
+    }
+    return segment.coordinates;
+  }
+
+  static double segmentLengthMeters(List<LatLng> coords) {
+    if (coords.length < 2) return 0;
+    double total = 0;
+    for (int i = 0; i < coords.length - 1; i++) {
+      total += app_distance.DistanceCalculator.distanceMeters(coords[i], coords[i + 1]);
+    }
+    return total;
   }
 
   /// Stops left on the current ride, scaled by progress along the leg.

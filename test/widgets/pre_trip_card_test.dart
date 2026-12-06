@@ -90,12 +90,12 @@ String _timeLabel(Duration d) {
   return m == 0 ? '$h hr' : '$h hr $m min';
 }
 
-PreTripExtrasLoader _fakeExtras() => (journey, stages) async =>
-    const PreTripExtras(
-      headwayText: 'Matatus come every 5-15 min',
-      headsigns: {1: 'Buruburu'},
-      stopCounts: {1: 8},
-    );
+PreTripExtrasLoader _fakeExtras() =>
+    (journey, stages) async => const PreTripExtras(
+          headwayText: 'Matatus usually come every 5-15 min (estimate)',
+          headsigns: {1: 'Buruburu'},
+          stopCounts: {1: 8},
+        );
 
 Future<void> _useTestSurface(WidgetTester tester) async {
   await tester.binding.setSurfaceSize(const Size(400, 1400));
@@ -142,12 +142,48 @@ PreTripCard _card({
     );
 
 void main() {
+  test('fromRoutes rewords the estimate and omits it when unrecorded', () {
+    final journey = _journey();
+    final baseRoute = {
+      'route_number': '58',
+      'directions': [
+        {
+          'headsign': 'Buruburu',
+          'ordered_stages': ['jerusalem', 'buruburu'],
+        },
+      ],
+    };
+
+    final withHeadway = PreTripExtras.fromRoutes(
+      routes: [
+        {
+          ...baseRoute,
+          'peak_headway_min_range': [5, 5],
+          'offpeak_headway_min_range': [5, 15],
+        },
+      ],
+      journey: journey,
+      stages: _stages(),
+      // 12:00 Nairobi (UTC+3), an off-peak instant.
+      now: DateTime.utc(2026, 1, 5, 9, 0),
+    );
+    expect(withHeadway.headwayText,
+        'Matatus usually come every 5-15 min (estimate)');
+
+    final withoutHeadway = PreTripExtras.fromRoutes(
+      routes: [baseRoute],
+      journey: journey,
+      stages: _stages(),
+      now: DateTime.utc(2026, 1, 5, 9, 0),
+    );
+    expect(withoutHeadway.headwayText, isNull);
+  });
+
   testWidgets('ready state renders the plain-language leg timeline',
       (tester) async {
     await _useTestSurface(tester);
     final journey = _journey();
-    final walkMeters =
-        DistanceCalculator.distanceMeters(_origin, _boarding);
+    final walkMeters = DistanceCalculator.distanceMeters(_origin, _boarding);
     final rideMeters = DistanceCalculator.distanceMeters(_boarding, _alight);
     final destMeters = DistanceCalculator.distanceMeters(_alight, _destination);
     final walkMins = _minutes(walkMeters, 1.4);
@@ -169,7 +205,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('KSh 20-30'), findsOneWidget);
-    expect(find.text('Matatus come every 5-15 min'), findsOneWidget);
+    expect(find.text('Matatus usually come every 5-15 min (estimate)'),
+        findsOneWidget);
     expect(find.text('Start Journey'), findsOneWidget);
   });
 
@@ -218,7 +255,7 @@ void main() {
     expect(find.text('Board Route 58'), findsOneWidget);
     expect(find.text('Get off at Buruburu'), findsOneWidget);
     expect(
-      find.textContaining('Matatus come every'),
+      find.textContaining('Matatus usually come every'),
       findsNothing,
     );
   });

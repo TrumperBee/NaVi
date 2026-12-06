@@ -41,13 +41,20 @@ class NaviColors {
   /// Route line, dark mode. Spec token: lifted over the night map.
   static const routeBlueDark = Color(0xFF4D94FF);
 
-  /// Route casing under the line. White keeps the ride readable in both
-  /// light and dark mode; the blue stroke is drawn on top of this casing.
+  /// Route casing under every route stroke. White so the blue (walk) or
+  /// emerald (ride) stroke always has a clean outline on the day map.
   static const routeCasingLight = Color(0xFFFFFFFF);
 
-  /// Dark mode uses the same white casing as light mode — one line style
-  /// everywhere, with only the blue tone lifted for the night map.
+  /// Dark-mode route casing. White in both themes: the night map is dark
+  /// enough that a white outline reads as a deliberate casing, and it keeps
+  /// the lifted `#4D94FF` walk stroke legible.
   static const routeCasingDark = Color(0xFFFFFFFF);
+
+  /// Travelled path during active navigation: a dimmed grey behind the user.
+  static const traveledRoute = Color(0xFF9E9E9E);
+
+  /// Legacy/default route blue for map layers that don't resolve theme.
+  static const routeBlueDefault = routeBlue;
 
   /// Proximity alerts.
   static const alertAmber = Color(0xFFF59E0B);

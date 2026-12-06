@@ -19,7 +19,7 @@ A **place** is anywhere a person might want to go or start from. It is not neces
 | `aliases` | string[] | no | Alternate names/spellings a search should also match |
 | `type` | enum | yes | `area`, `landmark`, `institution`, `building` |
 | `latitude` / `longitude` | double | yes | |
-| `source` | enum | yes | `gtfs_import`, `contributor`, `mapbox_geocode` — see §5 |
+| `source` | enum | yes | `gtfs_import`, `contributor`, `mapbox_geocode`, `osm_import` — see §5 |
 | `confidence` | enum | yes | `verified`, `unverified`, `disputed` — see §6 |
 
 A place is **not** required to have a stage. "Roysambu" the area exists as a place independent of "Roysambu Stage" the boarding point. This is the correction both reviewing AIs converged on, and the GTFS import confirmed why it matters: the raw feed contains 4,284 stop records, several of which share a name with an unrelated place elsewhere in the city (e.g. "Shell," "Tuskys," "Junction" each appear dozens of times as genuinely different physical locations). Collapsing "place" and "stage" into one concept makes that ambiguity unsolvable; keeping them separate makes it a straightforward lookup.
@@ -165,12 +165,13 @@ IDs are **never reused** after a merge or deletion. If two stages are later disc
 
 ## 5. Data Sources & Precedence
 
-NaVi's transit data comes from three sources, and when they disagree, this is the resolution order (most to least trusted):
+NaVi's transit data comes from these sources, and when they disagree, this is the resolution order (most to least trusted):
 
 1. **Verified contributor data** (`confidence: verified` — reviewed and confirmed by Victor or a designated trusted reviewer)
 2. **GTFS bootstrap data** (`source: gtfs_import` — real, field-surveyed, but from 2019 and already known to contain the naming collisions documented in `review_priority.csv`)
 3. **Unverified contributor data** (`confidence: unverified` — submitted but not yet reviewed)
-4. **Live Mapbox geocode result** (not persisted as transit data at all — used only for the search fallback in §3, never written into the places/stages tables directly)
+4. **OpenStreetMap bulk place import** (`source: osm_import`, `confidence: unverified` — named places generated from OSM by `tools/places_import/import_osm_places.py`; used for local place search only, attributed "Place data © OpenStreetMap contributors (ODbL)". A seed place always wins over an OSM feature with the same name; the OSM record only donates aliases to it.)
+5. **Live Mapbox geocode result** (not persisted as transit data at all — used only for the search fallback in §3, never written into the places/stages tables directly)
 
 A contributor correction to an existing GTFS-sourced stage does not delete the GTFS record — it adds a new `source: contributor` record and, once verified, that record's coordinates/name become what the app displays, while the original GTFS record is retained for audit (consistent with the ID-retirement rule in §4).
 
@@ -253,7 +254,7 @@ These aren't just facts about what the import script happened to do — they are
 
 Stated explicitly so it isn't mistaken for an oversight:
 
-- **Corridor-level route geometry** (actual road-following polylines) — this exists in the GTFS `shapes.txt` file (36,483 points) but was out of scope for the stages/routes import completed so far. A future, separate pass should import this to replace the hand-drawn corridor polylines currently in `nairobi_corridors_seed.dart`.
+- **Corridor-level route geometry** (actual road-following polylines) - this exists in the GTFS `shapes.txt` file (36,483 points) and is now imported separately into `assets/data/gtfs_import/route_shapes.json` (keyed `{route_id}_{direction_id}`, 271 route directions). The planner uses it for ride legs; the hand-drawn corridor polylines in `nairobi_corridors_seed.dart` remain the fallback and the corridor planner's geometry.
 - **Reconciling the two existing parallel engine folders** (`features/journey/engines/` vs `features/matatu/engines/`) against the FSM in §2 — flagged in §2 as necessary follow-up, not resolved by this document itself.
 - **A formal schema/ERD for `calendar`/`calendar_dates`-equivalent scheduling** — matatus don't run fixed schedules, so NaVi correctly has no use for GTFS's time-tabled service-calendar concept; `frequencies.txt`-style headway ranges (already imported) are the right analog, not a schedule table.
 

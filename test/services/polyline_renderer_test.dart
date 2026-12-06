@@ -125,55 +125,144 @@ void main() {
     });
   });
 
-  group('round joins', () {
-    test('matatu annotations use round joins', () {
-      final journey = ActiveJourney(segments: [
-        RouteSegment.matatu(
-          label: 'Ride Route 46',
-          coordinates: [
-            const LatLng(-1.2850, 36.8183),
-            const LatLng(-1.2875, 36.8200),
-          ],
-          routeNumber: '46',
-          startPoint: const LatLng(-1.2850, 36.8183),
-          endPoint: const LatLng(-1.2875, 36.8200),
-        ),
-      ]);
+  group('route styling', () {
+    const start = LatLng(-1.2833, 36.8167);
+    const end = LatLng(-1.2850, 36.8183);
 
-      // Build preview options through the public render path.
-      final options = PolylineRendererService.buildPreviewOptions(journey);
+    ActiveJourney single(SegmentMode mode) {
+      final coordinates = const [start, end];
+      final segment = switch (mode) {
+        SegmentMode.walk => RouteSegment.walk(
+            label: 'Walk to Stage A',
+            coordinates: coordinates,
+            startPoint: start,
+            endPoint: end,
+          ),
+        SegmentMode.matatu => RouteSegment.matatu(
+            label: 'Ride Route 46',
+            coordinates: coordinates,
+            routeNumber: '46',
+            startPoint: start,
+            endPoint: end,
+          ),
+        SegmentMode.car => RouteSegment.car(
+            label: 'Drive to destination',
+            coordinates: coordinates,
+            startPoint: start,
+            endPoint: end,
+            distanceMeters: 220,
+            estimatedDuration: const Duration(minutes: 2),
+          ),
+      };
+      return ActiveJourney(segments: [segment]);
+    }
 
-      expect(options, isNotEmpty);
-      for (final option in options) {
-        expect(option.lineJoin, equals(LineJoin.ROUND));
+    List<PolylineAnnotationOptions> withStage(
+      List<PolylineAnnotationOptions> options,
+      double stage,
+    ) =>
+        options.where((option) => option.lineSortKey == stage).toList();
+
+    List<PolylineAnnotationOptions> casings(
+            List<PolylineAnnotationOptions> options) =>
+        withStage(options, PolylineRendererService.casingSortKey);
+
+    List<PolylineAnnotationOptions> strokes(
+            List<PolylineAnnotationOptions> options) =>
+        withStage(options, PolylineRendererService.routeSortKey);
+
+    void expectCasing(PolylineAnnotationOptions casing, double strokeWidth) {
+      expect(casing.lineColor, 0xFFFFFFFF);
+      expect(casing.lineColor, NaviColors.routeCasingLight.toARGB32());
+      expect(casing.lineWidth,
+          strokeWidth + PolylineRendererService.casingExtraWidth);
+      expect(casing.lineOpacity, 1.0);
+      expect(casing.lineJoin, LineJoin.ROUND);
+      expect(casing.lineBorderColor, isNull);
+      expect(casing.lineBorderWidth, isNull);
+    }
+
+    test('light walk is #FF1A73E8 over a white casing', () {
+      final options = PolylineRendererService.buildPreviewOptions(
+        single(SegmentMode.walk),
+      );
+
+      expect(options, hasLength(2));
+      final stroke = strokes(options).single;
+      expect(stroke.lineColor, 0xFF1A73E8);
+      expect(stroke.lineColor, NaviColors.routeBlue.toARGB32());
+      expect(stroke.lineWidth, PolylineRendererService.walkWidth);
+      expect(stroke.lineOpacity, 1.0);
+      expect(stroke.lineJoin, LineJoin.ROUND);
+      // The inset `lineBorder*` style is gone: it erased the fill.
+      expect(stroke.lineBorderColor, isNull);
+      expect(stroke.lineBorderWidth, isNull);
+
+      final casing = casings(options).single;
+      expectCasing(casing, PolylineRendererService.walkWidth);
+      expect(casing.lineSortKey, lessThan(stroke.lineSortKey!));
+    });
+
+    test('dark walk is #FF4D94FF over a white casing', () {
+      final options = PolylineRendererService.buildPreviewOptions(
+        single(SegmentMode.walk),
+        isDark: true,
+      );
+
+      final stroke = strokes(options).single;
+      expect(stroke.lineColor, 0xFF4D94FF);
+      expect(stroke.lineColor, NaviColors.routeBlueDark.toARGB32());
+      expect(stroke.lineWidth, PolylineRendererService.walkWidth);
+      expect(stroke.lineOpacity, 1.0);
+
+      // The casing stays white in dark mode.
+      final casing = casings(options).single;
+      expect(casing.lineColor, 0xFFFFFFFF);
+      expect(casing.lineColor, NaviColors.routeCasingDark.toARGB32());
+    });
+
+    test('matatu ride is #FF00875A over a white casing in both themes', () {
+      for (final dark in [false, true]) {
+        final options = PolylineRendererService.buildPreviewOptions(
+          single(SegmentMode.matatu),
+          isDark: dark,
+        );
+
+        expect(options, hasLength(2));
+        final stroke = strokes(options).single;
+        expect(stroke.lineColor, 0xFF00875A);
+        expect(stroke.lineColor, NaviColors.transitGreen.toARGB32());
+        expect(stroke.lineWidth, PolylineRendererService.rideWidth);
+        expect(stroke.lineOpacity, 1.0);
+        expect(stroke.lineJoin, LineJoin.ROUND);
+        expect(stroke.lineBorderColor, isNull);
+        expect(stroke.lineBorderWidth, isNull);
+
+        final casing = casings(options).single;
+        expectCasing(casing, PolylineRendererService.rideWidth);
+        expect(casing.lineColor, 0xFFFFFFFF);
       }
     });
 
-    test('walk annotations use the same solid blue style, round joins', () {
-      final journey = ActiveJourney(segments: [
-        RouteSegment.walk(
-          label: 'Walk to Stage A',
-          coordinates: [
-            const LatLng(-1.2833, 36.8167),
-            const LatLng(-1.2850, 36.8183),
-          ],
-          startPoint: const LatLng(-1.2833, 36.8167),
-          endPoint: const LatLng(-1.2850, 36.8183),
-        ),
-      ]);
+    test('car ride uses the same emerald stroke as matatu', () {
+      final options = PolylineRendererService.buildPreviewOptions(
+        single(SegmentMode.car),
+      );
 
-      final options = PolylineRendererService.buildPreviewOptions(journey);
+      final stroke = strokes(options).single;
+      expect(stroke.lineColor, 0xFF00875A);
+      expect(stroke.lineWidth, PolylineRendererService.rideWidth);
+      expectCasing(casings(options).single, PolylineRendererService.rideWidth);
+    });
 
-      expect(options, hasLength(1));
+    test('every annotation uses round joins', () {
+      final options = PolylineRendererService.buildPreviewOptions(
+        single(SegmentMode.matatu),
+      );
+
+      expect(options, isNotEmpty);
       for (final option in options) {
-        expect(option.lineJoin, equals(LineJoin.ROUND));
-
-        expect(option.lineColor, NaviColors.routeBlue.toARGB32());
-        expect(option.lineBorderColor,
-            NaviColors.routeCasingLight.toARGB32());
-        expect(option.lineBorderWidth,
-            PolylineRendererService.casingExtraWidth);
-        expect(option.lineWidth, PolylineRendererService.walkWidth);
+        expect(option.lineJoin, LineJoin.ROUND);
       }
     });
   });
@@ -224,48 +313,87 @@ void main() {
 
     test('keeps every remaining leg and trims geometry behind the user', () {
       final options = PolylineRendererService.buildLiveOptions(journey());
-      final blue = options
-          .where((o) => o.lineColor == NaviColors.routeBlue.toARGB32())
+      final strokes = options
+          .where((o) => o.lineSortKey == PolylineRendererService.routeSortKey)
           .toList();
 
-      // Walk, final walk and ride are all still drawn after the GPS fix.
-      expect(blue, hasLength(3));
+      // Current walk, final walk and the emerald ride are all still drawn.
+      expect(strokes, hasLength(3));
       expect(
-        blue.map((o) => o.lineWidth).toList(),
+        strokes.map((o) => o.lineWidth).toList(),
         [
           PolylineRendererService.walkWidth,
           PolylineRendererService.walkWidth,
           PolylineRendererService.rideWidth,
         ],
       );
+      expect(
+        strokes.map((o) => o.lineColor).toList(),
+        [
+          NaviColors.routeBlue.toARGB32(),
+          NaviColors.routeBlue.toARGB32(),
+          NaviColors.transitGreen.toARGB32(),
+        ],
+      );
 
-      final currentWalk = coordinatesOf(blue.first);
+      final currentWalk = coordinatesOf(strokes.first);
       expect(currentWalk.first, [user.longitude, user.latitude]);
       expect(currentWalk.last, [boarding.longitude, boarding.latitude]);
       expect(containsPoint(currentWalk, start), isFalse,
           reason: 'the walked segment behind the puck is not blue any more');
 
-      final allBlue = blue.expand(coordinatesOf).toList();
+      final allBlue = strokes.expand(coordinatesOf).toList();
       for (final point in [boarding, rideMid, alighting, destination]) {
         expect(containsPoint(allBlue, point), isTrue,
             reason: 'missing a remaining point $point');
       }
+
+      // Each stroke has a white casing 4 dp wider, and the casing paints
+      // below it.
+      final casings = options
+          .where((o) => o.lineSortKey == PolylineRendererService.casingSortKey)
+          .toList();
+      expect(casings, hasLength(3));
+      for (final casing in casings) {
+        expect(casing.lineColor, 0xFFFFFFFF);
+        expect(casing.lineOpacity, 1.0);
+        expect(casing.lineJoin, LineJoin.ROUND);
+      }
+      expect(
+        casings.map((o) => o.lineWidth).toList(),
+        [
+          PolylineRendererService.walkWidth +
+              PolylineRendererService.casingExtraWidth,
+          PolylineRendererService.walkWidth +
+              PolylineRendererService.casingExtraWidth,
+          PolylineRendererService.rideWidth +
+              PolylineRendererService.casingExtraWidth,
+        ],
+      );
     });
 
-    test('uses the night blue with white casing in dark mode', () {
+    test('dark mode lifts walk blue and keeps the casing white', () {
       final options =
           PolylineRendererService.buildLiveOptions(journey(), isDark: true);
-      final blue = options
-          .where((o) => o.lineColor == NaviColors.routeBlueDark.toARGB32())
+      final strokes = options
+          .where((o) => o.lineSortKey == PolylineRendererService.routeSortKey)
           .toList();
-      expect(blue, hasLength(3));
+      expect(strokes, hasLength(3));
       expect(NaviColors.routeBlueDark, const Color(0xFF4D94FF));
-      for (final option in blue) {
-        expect(option.lineBorderColor,
-            NaviColors.routeCasingDark.toARGB32());
+      expect(
+        strokes.map((o) => o.lineColor).toList(),
+        [
+          NaviColors.routeBlueDark.toARGB32(),
+          NaviColors.routeBlueDark.toARGB32(),
+          NaviColors.transitGreen.toARGB32(),
+        ],
+      );
+
+      for (final casing in options.where(
+          (o) => o.lineSortKey == PolylineRendererService.casingSortKey)) {
+        expect(casing.lineColor, 0xFFFFFFFF);
+        expect(casing.lineColor, NaviColors.routeCasingDark.toARGB32());
         expect(NaviColors.routeCasingDark, const Color(0xFFFFFFFF));
-        expect(option.lineBorderWidth,
-            PolylineRendererService.casingExtraWidth);
       }
     });
 

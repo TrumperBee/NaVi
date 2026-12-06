@@ -11,7 +11,10 @@ plugins {
 
 android {
     namespace = "com.android.application"
-    compileSdk = flutter.compileSdkVersion
+    // Firebase Auth and its AndroidX transitive dependencies require API 34+.
+    // Use the installed API 36 platform for compilation; targetSdk/minSdk stay
+    // on Flutter's defaults so runtime behavior is unchanged.
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

@@ -619,9 +619,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     String destination,
     LatLng point, {
     StageModel? stagePreview,
+    TravelMode? preferredMode,
   }) {
     if (point.latitude == 0 && point.longitude == 0) return;
     final settings = context.read<SettingsService>();
+    final startingMode = stagePreview != null
+        ? TravelMode.matatu
+        : (preferredMode ?? settings.lastTravelMode);
+    if (preferredMode != null && stagePreview == null) {
+      settings.setLastTravelMode(preferredMode);
+    }
     context.read<NavigationProvider>().setRoutingPreferences(
           avoidBusyJunctions: settings.avoidBusyJunctions,
           preferWalkingPaths: settings.preferWalkingPaths,
@@ -633,8 +640,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _confirmedJourney = null;
       // A new destination starts on the remembered mode. Stage picks are a
       // walk-to-stage flow, so they stay on the Matatu/transit presentation.
-      _selectedTravelMode =
-          stagePreview != null ? TravelMode.matatu : settings.lastTravelMode;
+      // A no-matatu place passes Walk/Car explicitly so the preview opens on a
+      // mode that can actually reach it.
+      _selectedTravelMode = startingMode;
       _routeOptions.clear();
       _routeOptionsKey = null;
       _isBuildingRouteOptions = false;
@@ -647,7 +655,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     context.read<NavigationProvider>().startNavigation(
           destination,
           point,
-          mode: stagePreview != null ? TravelMode.matatu : settings.lastTravelMode,
+          mode: startingMode,
         );
     if (stagePreview != null) _loadPreviewStageRoutes(stagePreview);
     final nav = context.read<NavigationProvider>();
@@ -1207,12 +1215,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final settings = context.watch<SettingsService>();
-    _syncSystemUiOverlay(settings.isDarkTheme);
+    final isDarkTheme = context.select<SettingsService, bool>((s) => s.isDarkTheme);
+    final settings = context.read<SettingsService>();
+    _syncSystemUiOverlay(isDarkTheme);
     // Keep the shared route renderer in the same theme as the map style, so a
     // light/dark switch repaints the line without waiting for a map rebuild.
-    _polylineRenderer.isDark = settings.isDarkTheme;
-    _activeJourneyVM.setDarkMode(settings.isDarkTheme);
+    _polylineRenderer.isDark = isDarkTheme;
+    _activeJourneyVM.setDarkMode(isDarkTheme);
     return ChangeNotifierProvider<ActiveJourneyViewModel>.value(
       value: _activeJourneyVM,
       child: Consumer2<NavigationProvider, JourneyProvider>(
@@ -1392,7 +1401,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           // Preview, Active Navigation - they are one route) and is restored
           // when a pushed screen or dialog pops back onto the map.
           return AnnotatedRegion<SystemUiOverlayStyle>(
-            value: naviSystemUiOverlayStyle(settings.isDarkTheme),
+            value: naviSystemUiOverlayStyle(isDarkTheme),
             child: HomepageEntranceAnimation(
               builder: (context, mapAnim, topAnim, sheetAnim) {
                 final topSlide = Tween<Offset>(
@@ -1431,9 +1440,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           extras: _liveTripExtras,
                           proximityMessage: _proximityMessage,
                           onDismissProximity: _clearProximityMessage,
-                          voiceGuidanceEnabled: settings.voiceGuidanceEnabled,
-                          onToggleVoiceGuidance:
-                              settings.setVoiceGuidanceEnabled,
+                          voiceGuidanceEnabled: context.select<SettingsService, bool>(
+                              (s) => s.voiceGuidanceEnabled),
+                          onToggleVoiceGuidance: (value) {
+                            context
+                                .read<SettingsService>()
+                                .setVoiceGuidanceEnabled(value);
+                          },
                           onEndTrip: _endActiveTrip,
                           onZoomIn: _zoomIn,
                           onZoomOut: _zoomOut,
@@ -1809,9 +1822,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ? LatLng(
               nav.currentPosition!.latitude, nav.currentPosition!.longitude)
           : null,
-      onSelectDestination: (name, point) {
+      onSelectDestination: (name, point, {TravelMode? preferredMode}) {
         setState(() => _showSearch = false);
-        _startNavigation(name, point);
+        _startNavigation(name, point, preferredMode: preferredMode);
       },
       onClose: () {
         setState(() => _showSearch = false);
@@ -2395,13 +2408,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required bool isJourneyActive,
   }) {
     final activeJourneyVM = context.read<ActiveJourneyViewModel>();
+    final isDarkTheme = settings.isDarkTheme;
     return FadeTransition(
       opacity: mapAnim,
       child: MapWidget(
-        key: ValueKey("homeMap_${settings.isDarkTheme}_$_satelliteEnabled"),
+        key: ValueKey("homeMap_${isDarkTheme}_$_satelliteEnabled"),
         styleUri: _satelliteEnabled
             ? MapboxConfig.satelliteStyle
-            : MapboxConfig.styleForTheme(settings.isDarkTheme),
+            : MapboxConfig.styleForTheme(isDarkTheme),
         cameraOptions: CameraOptions(
           center: Point.fromJson({
             'type': 'Point',
@@ -2478,6 +2492,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// journey, clear navigation state and drop the Active Navigation screen
   /// back to the normal map.
   void _endActiveTrip() {
+    debugPrint('[ACTIVE_NAV] leave _endActiveTrip');
     _proximityTimer?.cancel();
     _activeJourneyVM.cancelJourney();
     context.read<NavigationProvider>().clearNavigation();

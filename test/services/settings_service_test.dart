@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:navi_app/models/app_settings.dart';
 import 'package:navi_app/models/journey_record.dart';
 import 'package:navi_app/models/travel_mode.dart';
+import 'package:navi_app/services/journey_planner_service.dart';
 import 'package:navi_app/services/settings_service.dart';
 import 'package:navi_app/utils/distance_formatter.dart';
 
@@ -13,6 +14,11 @@ void main() {
   group('SettingsService', () {
     setUp(() {
       SharedPreferences.setMockInitialValues({});
+      JourneyPlannerService.useGtfsPlanner = true;
+    });
+
+    tearDown(() {
+      JourneyPlannerService.useGtfsPlanner = true;
     });
 
     test('loads defaults when nothing is persisted', () async {
@@ -26,6 +32,23 @@ void main() {
       expect(service.completedJourneys, 0);
       expect(service.totalKmTraveled, 0);
       expect(service.lastTravelMode, TravelMode.matatu);
+      expect(service.useGtfsPlanner, true);
+      expect(JourneyPlannerService.useGtfsPlanner, true);
+    });
+
+    test('setUseGtfsPlanner persists and drives the planner flag', () async {
+      final service = SettingsService();
+      await service.load();
+      service.setUseGtfsPlanner(false);
+      expect(service.useGtfsPlanner, false);
+      expect(JourneyPlannerService.useGtfsPlanner, false);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('navi.settings.use_gtfs_planner'), false);
+
+      final reloaded = SettingsService();
+      await reloaded.load();
+      expect(reloaded.useGtfsPlanner, false);
+      expect(JourneyPlannerService.useGtfsPlanner, false);
     });
 
     test('restores persisted values on load', () async {

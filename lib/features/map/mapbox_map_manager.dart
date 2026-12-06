@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'dart:math' show max;
+import 'dart:math' show max, cos;
 import 'dart:ui' as ui;
+import 'package:geolocator/geolocator.dart' as geo;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:navi_app/core/constants.dart';
@@ -28,6 +30,31 @@ class MapboxMapManager {
   /// oversized green discs never cover the live blue route.
   bool _activeNavigation = false;
 
+  LatLng? _pendingNavUser;
+  List<LatLng> _pendingNavAhead = const [];
+  bool _pendingNavRiding = false;
+  int _pendingNavDurationMs = 450;
+  bool _hasPendingNavCamera = false;
+  int _lastAppliedNavCameraGeneration = -1;
+
+  @visibleForTesting
+  int debugDepartureDrawCount = 0;
+  @visibleForTesting
+  int debugNavigationCameraApplyCount = 0;
+
+  @visibleForTesting
+  void debugConfigureForTest(
+      {required bool ready, required bool activeNavigation}) {
+    _ready = ready;
+    _activeNavigation = activeNavigation;
+  }
+
+  @visibleForTesting
+  bool get debugHasPendingNavCamera => _hasPendingNavCamera;
+
+  @visibleForTesting
+  LatLng? get debugPendingNavUser => _pendingNavUser;
+
   /// Every annotation write is queued. GPS fixes and theme rebuilds used to
   /// interleave `deleteAll` / `createMulti`, and one empty list could erase a
   /// sibling's line. A generation counter additionally drops writes aimed at
@@ -45,6 +72,27 @@ class MapboxMapManager {
   /// [_reapplyCachedAnnotations] and never derived from a GPS fix.
   LatLng? _navigationDeparture;
   LatLng? _navigationDestination;
+
+  /// Custom blue dot drawn from the filtered GPS position stream (not the
+  /// native Mapbox location component, which cannot accept custom positions).
+  CircleAnnotation? _userDotAnnotation;
+  CircleAnnotation? _userAccuracyRingAnnotation;
+  PointAnnotation? _userHeadingArrowAnnotation;
+  LatLng? _userDotTargetPosition;
+  LatLng? _userDotCurrentPosition;
+  double? _userDotAccuracy;
+  double? _userDotSpeed;
+  double? _userDotHeading;
+  Timer? _userDotEaseTimer;
+
+  /// Style image keys for the custom dot and heading arrow bitmaps.
+  String? _userHeadingArrowImageKey;
+
+  static const double _userDotRadiusDp = 10.0;        // 20 dp diameter dot
+  static const double _userDotRingWidthDp = 3.0;      // 3 dp white ring
+  static const int _userDotColor = 0xFF1A73E8;        // walking blue
+  static const double _easeDurationMs = 300.0;
+  static const int _easeTickMs = 16;                  // ~60 fps
 
   Future<void> onMapCreated(MapboxMap map) async {
     final generation = ++_generation;
@@ -78,7 +126,10 @@ class MapboxMapManager {
 
     _ready = true;
     await _reapplyCachedAnnotations(generation);
-    if (_activeNavigation) await _configureNavigationLocation();
+    if (_activeNavigation) {
+      await _configureNavigationLocation();
+      await replayPendingNavigationCamera(generation);
+    }
   }
 
   /// Runs annotation operations strictly in call order.
@@ -163,6 +214,228 @@ class MapboxMapManager {
     }
     // The style load that triggers this call also wipes annotation layers.
     await _reapplyCachedAnnotations();
+    // Hide Mapbox's traffic overlay layers so congestion colours
+    // (green by day, teal by night) never draw on top of the route line.
+    await hideTrafficLayers();
+    // Re-draw the custom user dot from the last accepted filtered fix, if any.
+    if (_userDotCurrentPosition != null) {
+      await _drawUserDot(_userDotCurrentPosition!,
+          accuracy: _userDotAccuracy, speed: _userDotSpeed, heading: _userDotHeading);
+    }
+  }
+
+  /// Hides every style layer whose id starts with "traffic" (e.g.
+  /// traffic-bridge-road-street-navigation) by setting its visibility to
+  /// none. Called after every style load via [enableLocation], which is
+  /// fired from [MapWidget.onStyleLoadedListener] on first load, theme
+  /// switch and satellite toggle. Route line, markers and the GPS puck are
+  /// unaffected because they use annotation managers, not style layers.
+  Future<void> hideTrafficLayers() async {
+    if (_mapboxMap == null) return;
+    try {
+      final layers = await _mapboxMap!.style.getStyleLayers();
+      var count = 0;
+      for (final layer in layers) {
+        if (layer != null && layer.id.startsWith('traffic')) {
+          await _mapboxMap!.style.setStyleLayerProperty(
+            layer.id,
+            'visibility',
+            'none',
+          );
+          count++;
+        }
+      }
+      debugPrint('[MAPBOX] Hidden $count traffic layer(s) on style load');
+    } catch (_) {
+      // The style may not be fully loaded yet (e.g. enableLocation() called
+      // from onMapCreated before onStyleLoadedListener). The next call will
+      // retry once the style is ready.
+    }
+  }
+
+  /// Receives a GPS fix that has already passed through [GpsFilter]. Draws the
+  /// custom blue dot at the accepted position, eases from the previous
+  /// position over 300 ms, and updates the accuracy ring and heading arrow.
+  /// When the filter rejects a fix this method is not called, so the dot
+  /// stays at its last accepted position.
+  Future<void> updateUserLocation(geo.Position position) async {
+    if (_mapboxMap == null || !_ready) return;
+
+    _userDotTargetPosition = LatLng(position.latitude, position.longitude);
+    _userDotAccuracy = position.accuracy;
+    _userDotSpeed = position.speed;
+    _userDotHeading = position.heading;
+
+    // Cancel any in-flight easing.
+    _userDotEaseTimer?.cancel();
+
+    // If we have no current position yet, jump immediately.
+    if (_userDotCurrentPosition == null) {
+      _userDotCurrentPosition = _userDotTargetPosition;
+      await _drawUserDot(_userDotTargetPosition!,
+          accuracy: position.accuracy,
+          speed: position.speed,
+          heading: position.heading);
+      return;
+    }
+
+    // Ease from current to target over 300 ms.
+    final start = _userDotCurrentPosition!;
+    final end = _userDotTargetPosition!;
+    final startTime = DateTime.now();
+    _userDotEaseTimer = Timer.periodic(Duration(milliseconds: _easeTickMs), (timer) {
+      final elapsed = DateTime.now().difference(startTime).inMilliseconds.toDouble();
+      final t = (elapsed / _easeDurationMs).clamp(0.0, 1.0);
+      final lat = start.latitude + (end.latitude - start.latitude) * t;
+      final lng = start.longitude + (end.longitude - start.longitude) * t;
+      _userDotCurrentPosition = LatLng(lat, lng);
+
+      // Fire-and-forget the geometry update; errors are caught by update.
+      _drawUserDotAt(_userDotCurrentPosition!,
+          accuracy: position.accuracy,
+          speed: position.speed,
+          heading: position.heading);
+
+      if (t >= 1.0) {
+        timer.cancel();
+        _userDotEaseTimer = null;
+      }
+    });
+  }
+
+  /// Draws (or updates) the custom user dot, accuracy ring and heading arrow
+  /// at [point]. Re-creates annotations on each call — Mapbox drops them on
+  /// style load so they are re-applied via [enableLocation].
+  Future<void> _drawUserDot(LatLng point,
+      {double? accuracy, double? speed, double? heading}) async {
+    if (_mapboxMap == null || !_ready) return;
+
+    // Remove any existing custom user-dot annotations.
+    await _clearUserDotAnnotations();
+
+    // Draw the accuracy ring first (below the dot) if accuracy is poor enough.
+    if (accuracy != null && accuracy >= 15.0) {
+      final radiusM = accuracy.clamp(0.0, 40.0);
+      final radiusPx = _metersToPixels(radiusM, point.latitude);
+      if (radiusPx > 0) {
+        final ringAnnotations = await _circleManager?.createMulti([
+          CircleAnnotationOptions(
+            circleColor: Color(_userDotColor).withValues(alpha: 0.16).toARGB32(), // ~16% alpha
+            circleRadius: radiusPx.roundToDouble(),
+            circleStrokeWidth: 0,
+            geometry: _pointToJson(point),
+          ),
+        ]);
+        _userAccuracyRingAnnotation = ringAnnotations?.firstOrNull;
+      }
+    }
+
+    // Draw the blue dot with white ring.
+    final dotAnnotations = await _circleManager?.createMulti([
+      CircleAnnotationOptions(
+        circleColor: _userDotColor,
+        circleRadius: _userDotRadiusDp,
+        circleStrokeWidth: _userDotRingWidthDp,
+        circleStrokeColor: 0xFFFFFFFF,
+        geometry: _pointToJson(point),
+      ),
+    ]);
+    _userDotAnnotation = dotAnnotations?.firstOrNull;
+
+    // Draw the heading arrow if moving fast enough.
+    if (speed != null && speed >= 1.5 && _userHeadingArrowImageKey != null) {
+      final arrowAnnotations = await _pointManager?.createMulti([
+        PointAnnotationOptions(
+          geometry: _pointToJson(point),
+          iconImage: _userHeadingArrowImageKey,
+          iconSize: 1.0,
+          iconRotate: heading ?? 0.0,
+          iconAnchor: IconAnchor.CENTER,
+        ),
+      ]);
+      _userHeadingArrowAnnotation = arrowAnnotations?.firstOrNull;
+    }
+  }
+
+  /// Draws the user dot at [point] without clearing existing annotations.
+  /// Used during easing where the position changes every tick.
+  Future<void> _drawUserDotAt(LatLng point,
+      {double? accuracy, double? speed, double? heading}) async {
+    if (_mapboxMap == null || !_ready) return;
+
+    // Update the dot's geometry in place.
+    if (_userDotAnnotation != null) {
+      _userDotAnnotation!.geometry = _pointToJson(point);
+      await _circleManager?.update(_userDotAnnotation!);
+    }
+
+    // Update the accuracy ring's geometry in place.
+    if (_userAccuracyRingAnnotation != null && accuracy != null) {
+      if (accuracy >= 15.0) {
+        final radiusM = accuracy.clamp(0.0, 40.0);
+        final radiusPx = _metersToPixels(radiusM, point.latitude);
+        _userAccuracyRingAnnotation!.geometry = _pointToJson(point);
+        _userAccuracyRingAnnotation!.circleRadius = radiusPx.round().toDouble();
+        await _circleManager?.update(_userAccuracyRingAnnotation!);
+      } else {
+        await _circleManager?.delete(_userAccuracyRingAnnotation!);
+        _userAccuracyRingAnnotation = null;
+      }
+    }
+
+    // Update the heading arrow's geometry and rotation in place.
+    if (_userHeadingArrowAnnotation != null) {
+      if (speed != null && speed >= 1.5 && _userHeadingArrowImageKey != null) {
+        _userHeadingArrowAnnotation!.geometry = _pointToJson(point);
+        _userHeadingArrowAnnotation!.iconRotate = heading ?? 0.0;
+        await _pointManager?.update(_userHeadingArrowAnnotation!);
+      } else {
+        await _pointManager?.delete(_userHeadingArrowAnnotation!);
+        _userHeadingArrowAnnotation = null;
+      }
+    }
+  }
+
+  /// Removes only the custom user-dot annotations (dot, accuracy ring, arrow).
+  /// Does not touch the route line or other markers.
+  Future<void> _clearUserDotAnnotations() async {
+    if (_mapboxMap == null || !_ready) return;
+    if (_userDotAnnotation != null) {
+      await _circleManager?.delete(_userDotAnnotation!);
+      _userDotAnnotation = null;
+    }
+    if (_userAccuracyRingAnnotation != null) {
+      await _circleManager?.delete(_userAccuracyRingAnnotation!);
+      _userAccuracyRingAnnotation = null;
+    }
+    if (_userHeadingArrowAnnotation != null) {
+      await _pointManager?.delete(_userHeadingArrowAnnotation!);
+      _userHeadingArrowAnnotation = null;
+    }
+  }
+
+  /// Clears the custom user dot entirely (called on navigation end / mode
+  /// switch). Does not touch route lines or other markers.
+  Future<void> clearUserDot() async {
+    _userDotEaseTimer?.cancel();
+    _userDotEaseTimer = null;
+    _userDotTargetPosition = null;
+    _userDotCurrentPosition = null;
+    _userDotAccuracy = null;
+    _userDotSpeed = null;
+    _userDotHeading = null;
+    await _clearUserDotAnnotations();
+  }
+
+  /// Converts a distance in meters to screen pixels at the current zoom and
+  /// latitude, using the Web Mercator projection. Zoom defaults to 15 since
+  /// reading camera state asynchronously would not be ready in time.
+  double _metersToPixels(double meters, double latitude) {
+    const double zoom = 15.0;
+    final latRad = latitude * 3.141592653589793 / 180.0;
+    final pixelsPerMeter = (256.0 * (1 << zoom.clamp(0, 22).toInt())) /
+        (cos(latRad) * 2 * 3.141592653589793 * 6378137.0 / 256.0);
+    return meters * pixelsPerMeter;
   }
 
   /// Hands the map to Active Navigation. Home keeps owning the MapWidget, but
@@ -176,9 +449,14 @@ class MapboxMapManager {
       await _configureNavigationLocation();
       await _reapplyCachedAnnotations();
     } else {
+      await clearUserDot();
       _lastNavigationPolylineOptions = null;
       _navigationDeparture = null;
       _navigationDestination = null;
+      _pendingNavUser = null;
+      _pendingNavAhead = const [];
+      _hasPendingNavCamera = false;
+      _lastAppliedNavCameraGeneration = -1;
       await _configureDefaultLocation();
     }
   }
@@ -189,17 +467,9 @@ class MapboxMapManager {
     if (_mapboxMap == null) return;
     try {
       await _mapboxMap!.location.updateSettings(LocationComponentSettings(
-        enabled: true,
-        pulsingEnabled: true,
-        pulsingColor: NaviColors.signalBlue.toARGB32(),
-        pulsingMaxRadius: 2.0,
-        showAccuracyRing: true,
-        accuracyRingColor: RouteMarkerStyle.gpsPuck
-            .withValues(alpha: RouteMarkerStyle.gpsAccuracyFillOpacity)
-            .toARGB32(),
-        accuracyRingBorderColor: Colors.white.toARGB32(),
-        puckBearingEnabled: true,
-        puckBearing: PuckBearing.HEADING,
+        enabled: false,
+        pulsingEnabled: false,
+        showAccuracyRing: false,
       ));
     } catch (_) {}
   }
@@ -212,38 +482,33 @@ class MapboxMapManager {
   Future<void> _configureNavigationLocation() async {
     if (_mapboxMap == null) return;
     try {
-      final dot = await _navigationPuckImage(isArrow: false);
-      final arrow = await _navigationPuckImage(isArrow: true);
-      if (dot == null || arrow == null) return;
-      const pixelRatio = 3.0;
-      final scale = (1.0 / pixelRatio).toString();
-      final scaleExpression =
-          '["interpolate",["linear"],["zoom"],0,$scale,24,$scale]';
-
+      // Turn off the native location component puck — we draw our own dot
+      // from the filtered GPS stream via [updateUserLocation].
       await _mapboxMap!.location.updateSettings(LocationComponentSettings(
-        enabled: true,
-        pulsingEnabled: true,
-        pulsingColor: RouteMarkerStyle.gpsPuck
-            .withValues(alpha: RouteMarkerStyle.gpsAccuracyFillOpacity)
-            .toARGB32(),
-        pulsingMaxRadius: 18.0,
-        showAccuracyRing: true,
-        accuracyRingColor: RouteMarkerStyle.gpsPuck
-            .withValues(alpha: RouteMarkerStyle.gpsAccuracyFillOpacity)
-            .toARGB32(),
-        accuracyRingBorderColor: RouteMarkerStyle.gpsPuck
-            .withValues(alpha: RouteMarkerStyle.gpsAccuracyBorderOpacity)
-            .toARGB32(),
-        puckBearingEnabled: true,
-        puckBearing: PuckBearing.HEADING,
-        locationPuck: LocationPuck(
-          locationPuck2D: LocationPuck2D(
-            topImage: dot,
-            bearingImage: arrow,
-            scaleExpression: scaleExpression,
-          ),
-        ),
+        enabled: false,
+        pulsingEnabled: false,
+        showAccuracyRing: false,
       ));
+
+      // Pre-render the heading-arrow style image so it is available when
+      // [updateUserLocation] draws the puck. The dot itself is drawn with a
+      // CircleAnnotation (no style image needed).
+      final arrowBytes = await _navigationPuckImage(isArrow: true);
+      if (arrowBytes == null) return;
+      const pixelRatio = 3.0;
+      final w = (20.0 * pixelRatio).round();
+      final h = (20.0 * pixelRatio).round();
+
+      await _mapboxMap!.style.addStyleImage(
+        'navi_user_arrow',
+        pixelRatio,
+        MbxImage(width: w, height: h, data: arrowBytes),
+        false,
+        [],
+        [],
+        null,
+      );
+      _userHeadingArrowImageKey = 'navi_user_arrow';
     } catch (_) {}
   }
 
@@ -369,6 +634,7 @@ class MapboxMapManager {
     if (!_ready) return;
     if (_activeNavigation) {
       _navigationDeparture = LatLng(point.latitude, point.longitude);
+      return;
     }
     await _enqueueAnnotations(
       () => _drawDepartureAnnotation(point, color: color),
@@ -376,7 +642,8 @@ class MapboxMapManager {
   }
 
   Future<void> _drawDepartureAnnotation(LatLng point, {Color? color}) async {
-    if (!_ready) return;
+    if (!_ready || _activeNavigation) return;
+    debugDepartureDrawCount++;
     try {
       await _circleManager?.createMulti([
         CircleAnnotationOptions(
@@ -487,7 +754,9 @@ class MapboxMapManager {
       await _circleManager?.deleteAll();
       final start = _navigationDeparture;
       final end = _navigationDestination;
-      if (start != null) await _drawDepartureAnnotation(start);
+      if (!_activeNavigation && start != null) {
+        await _drawDepartureAnnotation(start);
+      }
       if (end != null) await _drawDestinationAnnotation(end);
     });
   }
@@ -496,7 +765,9 @@ class MapboxMapManager {
     if (!_ready || !_activeNavigation) return;
     final departure = _navigationDeparture;
     final destination = _navigationDestination;
-    if (departure != null) await _drawDepartureAnnotation(departure);
+    if (!_activeNavigation && departure != null) {
+      await _drawDepartureAnnotation(departure);
+    }
     if (destination != null) await _drawDestinationAnnotation(destination);
   }
 
@@ -558,16 +829,32 @@ class MapboxMapManager {
           lineColor: Colors.grey.toARGB32(),
           lineWidth: width,
           lineOpacity: 0.5,
+          lineJoin: LineJoin.ROUND,
           geometry: _lineStringToJson(traveledPoints),
+        ));
+      }
+      final geometry = _lineStringToJson(points);
+      // The casing is its own wider annotation below the stroke. Mapbox's
+      // `lineBorder*` is inset into `lineWidth`, so using it here would erase
+      // the connector's colour whenever the casing is thicker than half the
+      // line. A separate stroke keeps the fill visible on every SDK version.
+      if (casingColor != null && casingWidth != null && casingWidth > 0) {
+        options.add(PolylineAnnotationOptions(
+          lineColor: casingColor.toARGB32(),
+          lineWidth: width + casingWidth,
+          lineOpacity: 1.0,
+          lineJoin: LineJoin.ROUND,
+          lineSortKey: 0.0,
+          geometry: geometry,
         ));
       }
       options.add(PolylineAnnotationOptions(
         lineColor: color.withValues(alpha: opacity).toARGB32(),
         lineWidth: width,
         lineOpacity: opacity,
-        lineBorderColor: casingColor?.toARGB32(),
-        lineBorderWidth: casingWidth,
-        geometry: _lineStringToJson(points),
+        lineJoin: LineJoin.ROUND,
+        lineSortKey: 1.0,
+        geometry: geometry,
       ));
       await _polylineManager?.createMulti(options);
     } catch (_) {}
@@ -738,14 +1025,53 @@ class MapboxMapManager {
   /// inset, which puts the blue dot in the lower third and leaves the road
   /// ahead visible. Bearing is pinned to north; the matatu cap is slightly
   /// wider so a ride reads as a corridor rather than a close-up street.
-  Future<void> followJourney(
+  Future<bool> followJourney(
     LatLng user, {
     required List<LatLng> ahead,
     bool riding = false,
     int durationMs = 450,
   }) async {
-    if (!_activeNavigation || !_ready || _mapboxMap == null) return;
-    final map = _mapboxMap!;
+    _pendingNavUser = user;
+    _pendingNavAhead = List<LatLng>.of(ahead);
+    _pendingNavRiding = riding;
+    _pendingNavDurationMs = durationMs;
+    _hasPendingNavCamera = true;
+
+    if (!_activeNavigation || !_ready || _mapboxMap == null) return false;
+    return easeToNavigationCamera(
+      user,
+      ahead: _pendingNavAhead,
+      riding: riding,
+      durationMs: durationMs,
+    );
+  }
+
+  Future<void> replayPendingNavigationCamera(int generation) async {
+    if (!_hasPendingNavCamera ||
+        _lastAppliedNavCameraGeneration == generation ||
+        !_activeNavigation ||
+        !_ready) {
+      return;
+    }
+    final user = _pendingNavUser;
+    if (user == null) return;
+    final ok = await easeToNavigationCamera(
+      user,
+      ahead: _pendingNavAhead,
+      riding: _pendingNavRiding,
+      durationMs: _pendingNavDurationMs,
+    );
+    if (ok) _lastAppliedNavCameraGeneration = generation;
+  }
+
+  Future<bool> easeToNavigationCamera(
+    LatLng user, {
+    required List<LatLng> ahead,
+    required bool riding,
+    required int durationMs,
+  }) async {
+    final map = _mapboxMap;
+    if (!_activeNavigation || !_ready || map == null) return false;
     final points = <LatLng>[user, ...ahead];
     try {
       final size = await map.getSize();
@@ -765,6 +1091,7 @@ class MapboxMapManager {
         ),
         MapAnimationOptions(duration: durationMs, startDelay: 0),
       );
+      return true;
     } catch (_) {
       // If bounds framing is unavailable, keep the user centred and north-up.
       try {
@@ -777,7 +1104,10 @@ class MapboxMapManager {
           ),
           MapAnimationOptions(duration: durationMs, startDelay: 0),
         );
-      } catch (_) {}
+        return true;
+      } catch (_) {
+        return false;
+      }
     }
   }
 

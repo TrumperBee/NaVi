@@ -2,55 +2,38 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart' hide DistanceCalculator;
 
-// Fix imports - use navi_app
 import 'package:navi_app/utils/constants.dart';
+import 'package:navi_app/data/nairobi_stages_seed.dart';
+import 'package:navi_app/models/place_record.dart';
+import 'package:navi_app/models/search_result.dart';
 import 'package:navi_app/models/transport_models.dart';
-import 'package:navi_app/services/stage_registry.dart';
+import 'package:navi_app/services/corridor_resolver.dart';
 import 'package:navi_app/services/distance_calculator.dart';
+import 'package:navi_app/services/unified_search_index.dart';
 import 'package:navi_app/utils/distance_formatter.dart';
 
 class DestinationSearchScreen extends StatefulWidget {
   const DestinationSearchScreen({super.key});
 
   @override
-  State<DestinationSearchScreen> createState() => _DestinationSearchScreenState();
+  State<DestinationSearchScreen> createState() =>
+      _DestinationSearchScreenState();
 }
 
 class _DestinationSearchScreenState extends State<DestinationSearchScreen> {
   final TextEditingController _destController = TextEditingController();
-  
-  List<StageModel> _allStages = [];
-  List<StageModel> _filteredStages = [];
-  List<String> _searchIndex = [];
-  
+
+  /// One ranked list over both places and stages, produced by the same
+  /// [UnifiedSearchIndex] the main overlay uses.
+  List<UnifiedSearchHit> _results = [];
+
   Position? _currentPosition;
   String _locationStatus = 'Getting your location...';
   bool _isLoadingLocation = true;
-  
-  // Selected items
-  StageModel? _selectedStartStage;
-  StageModel? _selectedDestStage;
 
   @override
   void initState() {
     super.initState();
-    _allStages = StageRegistry.all.map((s) => StageModel(
-          id: s.id,
-          name: s.name,
-          lat: s.lat,
-          lng: s.lng,
-          corridor: s.corridorId,
-          routes: s.routeNumbers,
-          area: s.area,
-        )).toList();
-    _searchIndex = _allStages.map((s) {
-      final parts = [s.name, s.corridor, s.area ?? ''];
-      parts.addAll(s.routes ?? const []);
-      return parts
-          .where((p) => p.isNotEmpty)
-          .map((p) => p.toLowerCase())
-          .join(' ');
-    }).toList();
     _getCurrentLocation();
   }
 
@@ -97,6 +80,7 @@ class _DestinationSearchScreenState extends State<DestinationSearchScreen> {
         _locationStatus = 'Your current location';
         _isLoadingLocation = false;
       });
+      _refreshResults(_destController.text);
     } catch (e) {
       setState(() {
         _locationStatus = 'Using default location (CBD)';
@@ -106,132 +90,98 @@ class _DestinationSearchScreenState extends State<DestinationSearchScreen> {
   }
 
   void _searchDestination(String query) {
-    if (query.isEmpty) {
-      setState(() => _filteredStages = []);
+    _refreshResults(query);
+  }
+
+  void _refreshResults(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _results = []);
       return;
     }
 
-    // Logic: User types destination, we find the CBD stage that goes there.
-    // Filtering runs against a precomputed lowercase index (name / corridor /
-    // area / routes) built once in initState so typing over the 2,771-stage
-    // GTFS universe stays cheap.
-    final lowerQuery = query.toLowerCase();
-    setState(() {
-      _filteredStages = <StageModel>[
-        for (int i = 0; i < _allStages.length; i++)
-          if (_searchIndex[i].contains(lowerQuery)) _allStages[i]
-      ];
-    });
+    final position = _currentPosition;
+    final hits = UnifiedSearchIndex.search(
+      trimmed,
+      userLocation: position == null
+          ? null
+          : LatLng(position.latitude, position.longitude),
+      limit: 20,
+    );
+    setState(() => _results = hits);
   }
 
-  // FIXED: Added nullable return type (StageModel?) to allow returning null
-  StageModel? _findBestStageForDestination(String destination) {
-    // Try exact match first
-    try {
-      return _allStages.firstWhere(
-        (stage) => stage.name.toLowerCase() == destination.toLowerCase(),
-        orElse: () => _allStages.firstWhere(
-          (stage) => stage.corridor.toLowerCase() == destination.toLowerCase(),
-          orElse: () => _allStages.firstWhere(
-            (stage) => stage.routes?.any((route) => 
-              route.toLowerCase() == destination.toLowerCase()
-            ) ?? false,
-            orElse: () => _allStages.firstWhere(
-              (stage) => stage.area?.toLowerCase() == destination.toLowerCase(),
-              orElse: () => _allStages.firstWhere(
-                (stage) => stage.name.toLowerCase().contains(destination.toLowerCase()),
-                orElse: () => _allStages.firstWhere(
-                  (stage) => stage.corridor.toLowerCase().contains(destination.toLowerCase()),
-                  orElse: () => _allStages.firstWhere(
-                    (stage) => stage.area?.toLowerCase().contains(destination.toLowerCase()) ?? false,
-                    // FIXED: Instead of returning null, we return a default stage if available
-                    orElse: () => _allStages.isNotEmpty ? _allStages.first : 
-                        // Create a fallback stage if no stages exist
-                        StageModel(
-                          id: 'unknown',
-                          name: destination,
-                          lat: -1.2833,
-                          lng: 36.8167,
-                          corridor: 'Unknown',
-                          routes: [],
-                          area: destination,
-                        ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    } catch (e) {
-      // Return a default stage if no match found
-      return StageModel(
-        id: 'unknown',
-        name: destination,
-        lat: -1.2833,
-        lng: 36.8167,
-        corridor: 'Unknown',
-        routes: [],
-        area: destination,
-      );
-    }
+  bool _hasMatatuRoute(UnifiedSearchHit hit) {
+    if (hit.stage != null) return true;
+    return CorridorResolver.findNearestCorridor(hit.lat, hit.lng) != null;
   }
 
-  // Calculate distance from current location to stage
-  double _calculateDistanceToStage(StageModel stage) {
+  double _distanceToHit(UnifiedSearchHit hit) {
     if (_currentPosition == null) return 0;
     return DistanceCalculator.distanceMeters(
       LatLng(_currentPosition!.latitude, _currentPosition!.longitude),
-      LatLng(stage.lat, stage.lng),
+      LatLng(hit.lat, hit.lng),
     );
   }
 
-  // Get estimated walking time to stage
-  String _getWalkingTimeToStage(StageModel stage) {
+  String _getWalkingTimeToHit(UnifiedSearchHit hit) {
     if (_currentPosition == null) return '';
 
-    double distance = _calculateDistanceToStage(stage);
-    int seconds = DistanceCalculator.walkDurationForDistance(distance);
-    
+    final distance = _distanceToHit(hit);
+    final seconds = DistanceCalculator.walkDurationForDistance(distance);
+
     if (seconds < 60) {
       return '$seconds sec walk';
     } else if (seconds < 3600) {
-      int minutes = (seconds / 60).round();
-      return '$minutes min walk';
+      return '${(seconds / 60).round()} min walk';
     } else {
-      int hours = (seconds / 3600).floor();
-      int minutes = ((seconds % 3600) / 60).round();
+      final hours = (seconds / 3600).floor();
+      final minutes = ((seconds % 3600) / 60).round();
       return '$hours hr $minutes min walk';
     }
   }
 
-  // Handle destination selection
-  void _selectDestination(StageModel stage) {
-    // Find the best starting point (user's current location)
+  StageModel _toStageModel(StageData stage) {
+    return StageModel(
+      id: stage.id,
+      name: stage.name,
+      lat: stage.lat,
+      lng: stage.lng,
+      corridor: stage.corridorId,
+      routes: stage.routeNumbers,
+      area: stage.area,
+      saccos: stage.saccos,
+      averageFare: stage.averageFare,
+      fullName: stage.fullName,
+      placeId: stage.placeId,
+    );
+  }
+
+  void _selectDestination(UnifiedSearchHit hit) {
+    final destination = <String, dynamic>{
+      'name': hit.label,
+      'location': LatLng(hit.lat, hit.lng),
+      if (hit.stage != null) 'stage': _toStageModel(hit.stage!),
+      if (hit.place != null) 'place': hit.place,
+    };
+
     if (_currentPosition != null) {
-      // Return both start and destination to the map
       Navigator.pop(context, {
         'start': {
           'name': 'Your Location',
-          'location': LatLng(_currentPosition!.latitude, _currentPosition!.longitude),
+          'location': LatLng(
+            _currentPosition!.latitude,
+            _currentPosition!.longitude,
+          ),
           'isCurrentLocation': true,
         },
-        'destination': {
-          'name': stage.name,
-          'location': LatLng(stage.lat, stage.lng),
-          'stage': stage,
-        },
-        'routes': stage.routes,
+        'destination': destination,
+        'routes': hit.stage?.routeNumbers ?? const <String>[],
       });
     } else {
-      // Just return the destination
       Navigator.pop(context, {
-        'destination': {
-          'name': stage.name,
-          'location': LatLng(stage.lat, stage.lng),
-          'stage': stage,
-        },
-        'routes': stage.routes,
+        'destination': destination,
+        'routes': hit.stage?.routeNumbers ?? const <String>[],
       });
     }
   }
@@ -293,7 +243,8 @@ class _DestinationSearchScreenState extends State<DestinationSearchScreen> {
                               const SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
                               )
                             else
                               Expanded(
@@ -308,21 +259,17 @@ class _DestinationSearchScreenState extends State<DestinationSearchScreen> {
                     ),
                   ],
                 ),
-                
+
                 // Connecting line
                 Padding(
                   padding: const EdgeInsets.only(left: 11, top: 4, bottom: 4),
                   child: Row(
                     children: [
-                      Container(
-                        width: 2,
-                        height: 20,
-                        color: Colors.grey[300],
-                      ),
+                      Container(width: 2, height: 20, color: Colors.grey[300]),
                     ],
                   ),
                 ),
-                
+
                 // Destination Point
                 Row(
                   children: [
@@ -365,7 +312,7 @@ class _DestinationSearchScreenState extends State<DestinationSearchScreen> {
               ],
             ),
           ),
-          
+
           // Quick suggestions
           if (_destController.text.isEmpty)
             Padding(
@@ -399,136 +346,172 @@ class _DestinationSearchScreenState extends State<DestinationSearchScreen> {
                 ],
               ),
             ),
-          
+
           // RESULTS LIST
           Expanded(
             child: _destController.text.isEmpty
-              ? const Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.search,
-                        size: 64,
-                        color: Colors.grey,
-                      ),
-                      SizedBox(height: 16),
-                      Text(
-                        'Search for your destination',
-                        style: TextStyle(color: Colors.grey),
-                      ),
-                    ],
-                  ),
-                )
-              : _filteredStages.isEmpty
-                  ? const Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.location_off,
-                            size: 64,
-                            color: Colors.grey,
-                          ),
-                          SizedBox(height: 16),
-                          Text(
-                            'No stages found for this destination',
-                            style: TextStyle(color: Colors.grey),
-                          ),
-                          SizedBox(height: 8),
-                          Text(
-                            'Try a different name or check spelling',
-                            style: TextStyle(color: Colors.grey, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    )
-                  : ListView.builder(
-                      itemCount: _filteredStages.length,
-                      itemBuilder: (context, index) {
-                        final stage = _filteredStages[index];
-                        final distance = _calculateDistanceToStage(stage);
-                        
-                        return Card(
-                          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.all(12),
-                            leading: Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: AppConstants.nairobiGreen.withValues(alpha: 0.1),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                Icons.directions_bus,
-                                color: AppConstants.nairobiGreen,
-                                size: 20,
+                ? const Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.search, size: 64, color: Colors.grey),
+                        SizedBox(height: 16),
+                        Text(
+                          'Search for your destination',
+                          style: TextStyle(color: Colors.grey),
+                        ),
+                      ],
+                    ),
+                  )
+                : _results.isEmpty
+                    ? const Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.location_off,
+                              size: 64,
+                              color: Colors.grey,
+                            ),
+                            SizedBox(height: 16),
+                            Text(
+                              'No places or stages found',
+                              style: TextStyle(color: Colors.grey),
+                            ),
+                            SizedBox(height: 8),
+                            Text(
+                              'Try a different name or check spelling',
+                              style: TextStyle(
+                                color: Colors.grey,
+                                fontSize: 12,
                               ),
                             ),
-                            title: Text(
-                              stage.name,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
+                          ],
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: _results.length,
+                        itemBuilder: (context, index) {
+                          final hit = _results[index];
+                          final isStage = hit.stage != null;
+                          final hasMatatu = _hasMatatuRoute(hit);
+                          final distance = _distanceToHit(hit);
+
+                          return Card(
+                            margin: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 4,
                             ),
-                            subtitle: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Corridor: ${stage.corridor}',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.grey[600],
-                                  ),
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.all(12),
+                              leading: Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: AppConstants.nairobiGreen
+                                      .withValues(alpha: 0.1),
+                                  shape: BoxShape.circle,
                                 ),
-                                if (stage.routes != null && stage.routes!.isNotEmpty)
+                                child: Icon(
+                                  isStage ? Icons.directions_bus : Icons.place,
+                                  color: AppConstants.nairobiGreen,
+                                  size: 20,
+                                ),
+                              ),
+                              title: Text(
+                                hit.label,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const SizedBox(height: 4),
                                   Text(
-                                    'Routes: ${stage.routes!.take(3).join(', ')}${stage.routes!.length > 3 ? '...' : ''}',
+                                    _subtitleFor(hit),
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: Colors.grey[600],
                                     ),
                                   ),
-                                if (_currentPosition != null)
-                                  Text(
-                                    _getWalkingTimeToStage(stage),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.blue[700],
-                                      fontWeight: FontWeight.w500,
+                                  if (hit.stage != null &&
+                                      hit.stage!.routeNumbers.isNotEmpty)
+                                    Text(
+                                      'Routes: ${hit.stage!.routeNumbers.take(3).join(', ')}'
+                                      '${hit.stage!.routeNumbers.length > 3 ? '...' : ''}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.grey[600],
+                                      ),
                                     ),
-                                  ),
-                              ],
-                            ),
-                            trailing: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                if (_currentPosition != null)
-                                  Text(
-                                    DistanceFormatter.format(distance),
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold,
+                                  if (!hasMatatu)
+                                    Text(
+                                      '${SearchResult.noMatatuRouteLabel} · '
+                                      'Walk or Car available',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.orange[800],
+                                        fontWeight: FontWeight.w500,
+                                      ),
                                     ),
+                                  if (_currentPosition != null)
+                                    Text(
+                                      _getWalkingTimeToHit(hit),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.blue[700],
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              trailing: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  if (_currentPosition != null)
+                                    Text(
+                                      DistanceFormatter.format(distance),
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  const Icon(
+                                    Icons.arrow_forward_ios,
+                                    size: 14,
+                                    color: Colors.grey,
                                   ),
-                                const Icon(
-                                  Icons.arrow_forward_ios,
-                                  size: 14,
-                                  color: Colors.grey,
-                                ),
-                              ],
+                                ],
+                              ),
+                              onTap: () => _selectDestination(hit),
                             ),
-                            onTap: () => _selectDestination(stage),
-                          ),
-                        );
-                      },
-                    ),
+                          );
+                        },
+                      ),
           ),
         ],
       ),
     );
+  }
+
+  String _subtitleFor(UnifiedSearchHit hit) {
+    final stage = hit.stage;
+    if (stage != null) {
+      final corridor = stage.displayCorridor;
+      return corridor.isEmpty ? 'Stage' : 'Stage · $corridor';
+    }
+    return 'Place${_placeTypeSuffix(hit.place?.type)}';
+  }
+
+  String _placeTypeSuffix(PlaceType? type) {
+    return switch (type) {
+      PlaceType.area => ' · Neighbourhood',
+      PlaceType.institution => ' · Institution',
+      PlaceType.landmark => ' · Landmark',
+      PlaceType.building => ' · Building',
+      null => '',
+    };
   }
 
   Widget _buildSuggestionChip(String label) {

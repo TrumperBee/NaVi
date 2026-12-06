@@ -6,6 +6,7 @@ import 'package:navi_app/core/constants.dart';
 import 'package:navi_app/models/app_settings.dart';
 import 'package:navi_app/services/mapbox_config.dart';
 import 'package:navi_app/services/offline_map_service.dart';
+import 'package:navi_app/services/places_import_service.dart';
 import 'package:navi_app/services/settings_service.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -430,6 +431,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 12),
         Text(
           'Powered by Mapbox, OSRM, and the NaVi community.',
+          style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          PlacesImportService.attribution,
           style: TextStyle(fontSize: 12, color: Colors.grey[600]),
         ),
       ],

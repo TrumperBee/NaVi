@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'screens/home_screen.dart' as home_screen;
@@ -22,6 +25,9 @@ import 'core/constants.dart';
 import 'core/theme.dart';
 import 'services/database/local_storage_service.dart';
 import 'services/gtfs_import_service.dart';
+import 'services/places_import_service.dart';
+import 'services/transit_graph.dart';
+import 'services/unified_search_index.dart';
 import 'services/mapbox_config.dart';
 import 'widgets/mapbox_token_debug_banner.dart';
 
@@ -52,6 +58,60 @@ void main() async {
     print('GTFS import failed: $e\n$st');
   }
 
+  // One-time transit graph over the same bundle: a node per stage and a ride
+  // edge per consecutive pair in each route direction's ordered stops, plus
+  // short walking transfers. Built here so later planner work can query it
+  // instead of rebuilding per request. Pure Dart; the raw lists are decoded
+  // because route records keep stage names, while the graph needs stage ids.
+  try {
+    final stopwatch = Stopwatch()..start();
+    final stagesJson = jsonDecode(
+      await rootBundle.loadString(GtfsImportService.stagesAsset),
+    ) as List<dynamic>;
+    final routesJson = jsonDecode(
+      await rootBundle.loadString(GtfsImportService.routesAsset),
+    ) as List<dynamic>;
+    final graph = TransitGraph.build(
+      stagesJson: stagesJson,
+      routesJson: routesJson,
+      logBuild: false,
+    );
+    TransitGraph.install(graph);
+    stopwatch.stop();
+    print('[GRAPH] ${graph.stageCount} stages, '
+        '${graph.directionCount} route directions, '
+        '${graph.rideEdgeCount} ride edges, '
+        '${graph.transferPairCount} transfer pairs '
+        'in ${stopwatch.elapsedMilliseconds} ms');
+  } catch (e, st) {
+    print('Transit graph build failed: $e\n$st');
+  }
+
+  // Bulk OpenStreetMap places sit behind the curated seed in PlaceRegistry, so
+  // local search can resolve the thousands of named places the seed cannot
+  // cover. One asset read + decode; failures leave the seed-only registry live.
+  try {
+    final stopwatch = Stopwatch()..start();
+    final imported = await PlacesImportService.loadBundledPlaces();
+    stopwatch.stop();
+    print('[PLACES] registered $imported OSM places '
+        'in ${stopwatch.elapsedMilliseconds} ms');
+  } catch (e, st) {
+    print('OSM place import failed: $e\n$st');
+  }
+
+  // One unified fuzzy index over places + stages (and their aliases). Built
+  // once here so every keystroke in either search screen reuses it.
+  try {
+    final stopwatch = Stopwatch()..start();
+    UnifiedSearchIndex.rebuild();
+    stopwatch.stop();
+    print('[SEARCH] indexed ${UnifiedSearchIndex.entryCount} places + stages '
+        'in ${stopwatch.elapsedMilliseconds} ms');
+  } catch (e, st) {
+    print('Unified search index build failed: $e\n$st');
+  }
+
   runApp(const MyApp());
 }
 
@@ -77,31 +137,21 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => CommunityProvider()),
         ChangeNotifierProvider(create: (_) => SearchViewModel()),
       ],
-      child: Consumer<SettingsService>(
-        builder: (context, settings, child) {
+      child: Selector<SettingsService, bool>(
+        selector: (_, settings) => settings.isDarkTheme,
+        builder: (context, isDarkTheme, child) {
           return MaterialApp(
             title: AppConstants.appName,
             theme: AppTheme.lightTheme,
             darkTheme: AppTheme.darkTheme,
-            themeMode: settings.isDarkTheme ? ThemeMode.dark : ThemeMode.light,
+            themeMode: isDarkTheme ? ThemeMode.dark : ThemeMode.light,
             debugShowCheckedModeBanner: false,
             builder: (context, child) {
               return MapboxTokenDebugBanner(
                 child: child ?? const SizedBox.shrink(),
               );
             },
-            home: StreamBuilder<User?>(
-              stream: FirebaseAuth.instance.authStateChanges(),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return _buildLoadingScreen();
-                }
-                if (snapshot.hasData && snapshot.data != null) {
-                  return const home_screen.HomeScreen();
-                }
-                return const AuthScreen();
-              },
-            ),
+            home: const _AuthGate(),
             routes: {
               '/search': (context) => const DestinationSearchScreen(),
               '/submit': (context) {
@@ -122,8 +172,46 @@ class MyApp extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _buildLoadingScreen() {
+class _AuthGate extends StatefulWidget {
+  const _AuthGate();
+
+  @override
+  State<_AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<_AuthGate> {
+  late final Stream<User?> _authStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _authStream = FirebaseAuth.instance.authStateChanges();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<User?>(
+      stream: _authStream,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const _LoadingScreen();
+        }
+        if (snapshot.hasData && snapshot.data != null) {
+          return const home_screen.HomeScreen();
+        }
+        return const AuthScreen();
+      },
+    );
+  }
+}
+
+class _LoadingScreen extends StatelessWidget {
+  const _LoadingScreen();
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       body: Container(
         decoration: const BoxDecoration(

@@ -145,7 +145,8 @@ class CorridorResolver {
 
   /// A place result that came from the local layer but has no transit nearby
   /// still identifies as a local place (not a Mapbox geocode) so consumers can
-  /// tell the layers apart.
+  /// tell the layers apart. It stays selectable and is marked with
+  /// [SearchResult.noMatatuRouteLabel].
   static SearchResult _noTransitPlace(PlaceRecord place, String query) {
     return SearchResult(
       query: query,
@@ -154,7 +155,7 @@ class CorridorResolver {
       resolvedLabel: place.name,
       secondaryLine: null,
       matchedCorridorName: null,
-      nearestStageName: 'No transit data nearby',
+      nearestStageName: SearchResult.noMatatuRouteLabel,
       nearestStageLat: place.latitude,
       nearestStageLng: place.longitude,
       routeNumbers: const [],

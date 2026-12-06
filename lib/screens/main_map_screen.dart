@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' hide Position;
 
 import '../models/transport_models.dart';
+import '../models/travel_mode.dart';
 import '../services/firestore_service.dart';
 import '../data/seed_data.dart';
 import '../providers/navigation_provider.dart';
@@ -101,7 +102,9 @@ class _MainMapScreenState extends State<MainMapScreen> {
 
   void _initNavigation() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<NavigationProvider>().initializeLocation();
+      final nav = context.read<NavigationProvider>();
+      nav.initializeLocation();
+      nav.setMapManager(_mapManager);
     });
   }
 
@@ -177,12 +180,15 @@ class _MainMapScreenState extends State<MainMapScreen> {
     );
   }
 
-  void _startNavigation(String destination, LatLng point) {
+  void _startNavigation(String destination, LatLng point,
+      {TravelMode? preferredMode}) {
     if (point.latitude == 0 && point.longitude == 0) {
       context.read<NavigationProvider>().toggleSearch();
       return;
     }
-    context.read<NavigationProvider>().startNavigation(destination, point);
+    context
+        .read<NavigationProvider>()
+        .startNavigation(destination, point, mode: preferredMode ?? TravelMode.matatu);
     final nav = context.read<NavigationProvider>();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -322,6 +328,12 @@ class _MainMapScreenState extends State<MainMapScreen> {
                             routePolyline, traveledRoute, remainingRoute,
                             isDark: settings.isDarkTheme,
                           );
+                        },
+                        onStyleLoadedListener: (_) {
+                          // The location component and traffic-layer hiding
+                          // need a loaded style; re-apply here so they survive
+                          // style reloads (theme switch, satellite toggle).
+                          _mapManager.enableLocation();
                         },
                       ),
                     ),

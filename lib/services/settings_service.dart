@@ -8,6 +8,7 @@ import 'package:navi_app/models/app_settings.dart';
 import 'package:navi_app/models/journey_record.dart';
 import 'package:navi_app/models/travel_mode.dart';
 import 'package:navi_app/services/database/local_storage_service.dart';
+import 'package:navi_app/services/journey_planner_service.dart';
 import 'package:navi_app/services/location_service.dart';
 import 'package:navi_app/services/navigation_service.dart';
 import 'package:navi_app/services/proximity_alert_service.dart';
@@ -33,6 +34,7 @@ class SettingsService extends ChangeNotifier {
   static const String _kAvoidBusyJunctions = '${_prefix}avoid_busy_junctions';
   static const String _kPreferWalkingPaths = '${_prefix}prefer_walking_paths';
   static const String _kHighAccuracyMode = '${_prefix}high_accuracy_mode';
+  static const String _kUseGtfsPlanner = '${_prefix}use_gtfs_planner';
   static const String _kDistanceUnit = '${_prefix}distance_unit';
   static const String _kVoiceGuidance = '${_prefix}voice_guidance_enabled';
   static const String _kTotalKmTraveled = '${_prefix}total_km_traveled';
@@ -84,6 +86,7 @@ class SettingsService extends ChangeNotifier {
   bool get avoidBusyJunctions => _settings.avoidBusyJunctions;
   bool get preferWalkingPaths => _settings.preferWalkingPaths;
   bool get highAccuracyMode => _settings.highAccuracyMode;
+  bool get useGtfsPlanner => _settings.useGtfsPlanner;
   DistanceUnit get distanceUnit => _settings.distanceUnit;
   DistanceUnit get speedUnit => _settings.speedUnit;
   bool get voiceGuidanceEnabled => _settings.voiceGuidanceEnabled;
@@ -144,6 +147,7 @@ class SettingsService extends ChangeNotifier {
           prefs, _kVoiceGuidance, _storage.voiceGuidanceEnabled),
       notificationsEnabled: _bool(
           prefs, _kNotifications, _storage.notificationsEnabled),
+      useGtfsPlanner: _bool(prefs, _kUseGtfsPlanner, true),
     );
 
     _locationSharingEnabled =
@@ -229,6 +233,7 @@ class SettingsService extends ChangeNotifier {
     TtsService().setVoiceGuidance(_settings.voiceGuidanceEnabled);
     LocationService().setHighAccuracy(_settings.highAccuracyMode);
     ProximityAlertService().alertsEnabled = _settings.notificationsEnabled;
+    JourneyPlannerService.useGtfsPlanner = _settings.useGtfsPlanner;
   }
 
   // ==================== THEME ====================
@@ -329,6 +334,17 @@ class SettingsService extends ChangeNotifier {
     _settings = _settings.copyWith(highAccuracyMode: value);
     _write(_kHighAccuracyMode, value);
     LocationService().setHighAccuracy(value);
+    notifyListeners();
+  }
+
+  /// Switches Matatu route building between the GTFS planner (on) and the
+  /// corridor planner (off). No settings-screen row exists yet; the default is
+  /// on and [JourneyPlannerService] keeps the corridor planner as fallback.
+  void setUseGtfsPlanner(bool value) {
+    if (_settings.useGtfsPlanner == value) return;
+    _settings = _settings.copyWith(useGtfsPlanner: value);
+    _write(_kUseGtfsPlanner, value);
+    JourneyPlannerService.useGtfsPlanner = value;
     notifyListeners();
   }
 

@@ -9,6 +9,13 @@ class LocationService {
   factory LocationService() => _instance;
   LocationService._internal();
 
+  Geocoding? _geocoding;
+
+  /// Construct the platform geocoder only when a reverse-geocode is actually
+  /// requested. Constructing it eagerly breaks unit tests (and any non-plugin
+  /// host) because no GeocodingPlatform instance is registered there.
+  Geocoding get _geocoder => _geocoding ??= Geocoding();
+
   bool _highAccuracy = true;
 
   void setHighAccuracy(bool enabled) {
@@ -47,7 +54,7 @@ class LocationService {
   // Convert coordinates to street name (e.g., "Kenyatta Avenue")
   Future<String> getStreetName(double lat, double lng) async {
     try {
-      List<Placemark> placemarks = await placemarkFromCoordinates(lat, lng);
+      List<Placemark> placemarks = await _geocoder.placemarkFromCoordinates(lat, lng);
       if (placemarks.isNotEmpty) {
         Placemark place = placemarks[0];
         
@@ -87,7 +94,7 @@ class LocationService {
   // Get comprehensive address with more details
   Future<String> getFullAddress(double lat, double lng) async {
     try {
-      List<Placemark> placemarks = await placemarkFromCoordinates(lat, lng);
+      List<Placemark> placemarks = await _geocoder.placemarkFromCoordinates(lat, lng);
       if (placemarks.isNotEmpty) {
         Placemark place = placemarks[0];
         
@@ -108,7 +115,7 @@ class LocationService {
   // Get locality/area name (e.g., "Westlands", "CBD")
   Future<String> getAreaName(double lat, double lng) async {
     try {
-      List<Placemark> placemarks = await placemarkFromCoordinates(lat, lng);
+      List<Placemark> placemarks = await _geocoder.placemarkFromCoordinates(lat, lng);
       if (placemarks.isNotEmpty) {
         Placemark place = placemarks[0];
         

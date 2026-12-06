@@ -13,6 +13,7 @@ import 'package:navi_app/services/fare_calculator_service.dart';
 import 'package:navi_app/services/route_builder_service.dart';
 import 'package:navi_app/services/walking_directions_service.dart';
 import 'package:navi_app/services/gps_jitter_filter.dart';
+import 'package:navi_app/features/map/mapbox_map_manager.dart';
 import 'package:navi_app/features/map/trip_marker_anchors.dart';
 import 'package:navi_app/data/seed_data.dart';
 import 'package:navi_app/utils/stage_instruction_text.dart';
@@ -41,8 +42,16 @@ class NavigationProvider extends ChangeNotifier {
   String _currentStreet = '';
   StreamSubscription<Position>? _positionStreamSubscription;
 
+  /// Reference to the map manager, set by the screen so accepted fixes can be
+  /// drawn as the custom blue dot.
+  MapboxMapManager? _mapManager;
+
+  /// Sets the map manager so the provider can draw the custom user dot on
+  /// accepted GPS fixes. Called from the screen after both objects exist.
+  void setMapManager(MapboxMapManager manager) => _mapManager = manager;
+
   /// Smooths live fixes before they reach journey progress or the map.
-  final GpsJitterFilter _positionFilter = GpsJitterFilter();
+  final GpsFilter _positionFilter = GpsFilter();
 
   /// The confirmed trip's departure anchor. This is deliberately separate from
   /// [_startPoint], which remains the routing origin and keeps following GPS
@@ -151,7 +160,7 @@ class NavigationProvider extends ChangeNotifier {
       _currentStreet = street;
       final initial = LatLng(position.latitude, position.longitude);
       _startPoint = initial;
-      _positionFilter.seed(initial);
+      _positionFilter.seedLocation(initial);
       _startLiveTracking();
       notifyListeners();
     } catch (e) {
@@ -159,7 +168,7 @@ class NavigationProvider extends ChangeNotifier {
       _currentStreet = 'Nairobi CBD';
       const fallback = LatLng(-1.2833, 36.8167);
       _startPoint = fallback;
-      _positionFilter.seed(fallback);
+      _positionFilter.seedLocation(fallback);
       notifyListeners();
     }
   }
@@ -167,15 +176,15 @@ class NavigationProvider extends ChangeNotifier {
   void _startLiveTracking() {
     _positionStreamSubscription = _locationService
         .startLiveTracking(
-          distanceFilter: GpsJitterFilter.defaultMinimumDistanceMeters,
+          distanceFilter: GpsFilter.defaultMinimumDistanceMeters,
         )
         .listen((position) async {
       // Sub-5m oscillation is jitter, not movement. Ignore it before any
       // progress, routing-origin or UI work happens.
-      if (!_positionFilter
-          .shouldAccept(LatLng(position.latitude, position.longitude))) {
+      if (!_positionFilter.shouldAccept(position)) {
         return;
       }
+      _mapManager?.updateUserLocation(position);
       final street = await _locationService.getStreetName(
         position.latitude,
         position.longitude,

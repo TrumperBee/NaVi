@@ -2,6 +2,7 @@ import '../../data/fare_matrix_seed.dart';
 import '../../models/active_journey.dart';
 import '../../models/route_segment.dart';
 import '../../models/transport_models.dart';
+import '../../services/walk_estimate_service.dart';
 import '../../utils/distance_formatter.dart';
 import '../pre_trip_card.dart' show PreTripExtras;
 
@@ -113,6 +114,7 @@ class RoutePreviewData {
     PathOption? selectedPath,
     PreTripExtras? extras,
     bool stageMode = false,
+    Map<int, WalkEstimate>? walkEstimates,
   }) {
     StageModel? stageById(String? id) {
       if (id == null || id.isEmpty) return null;
@@ -185,10 +187,20 @@ class RoutePreviewData {
 
     RoutePreviewMetric walkMetric(int index) {
       final segment = journey.segments[index];
+      final estimate = walkEstimates?[index];
+      if (estimate != null) {
+        return RoutePreviewMetric(
+          kind: RoutePreviewMetricKind.walk,
+          time: formatDuration(estimate.duration),
+          detail:
+              '(${estimate.prefix}${DistanceFormatter.format(estimate.distanceMeters)})',
+        );
+      }
       return RoutePreviewMetric(
         kind: RoutePreviewMetricKind.walk,
         time: formatDuration(segment.estimatedDuration),
-        detail: '(${DistanceFormatter.format(segment.distanceMeters)})',
+        detail:
+            '(${segment.approximate ? '~' : ''}${DistanceFormatter.format(segment.distanceMeters)})',
       );
     }
 
@@ -196,11 +208,9 @@ class RoutePreviewData {
     RoutePreviewMetric? lastWalk;
     if (stageMode) {
       if (journey.walkDistanceMeters > 0) {
-        firstWalk = RoutePreviewMetric(
-          kind: RoutePreviewMetricKind.walk,
-          time: formatDuration(journey.walkDuration),
-          detail: '(${DistanceFormatter.format(journey.walkDistanceMeters)})',
-        );
+        firstWalk = walkIndices.isEmpty
+            ? null
+            : walkMetric(walkIndices.first);
       }
     } else if (walkIndices.isNotEmpty) {
       firstWalk = walkMetric(walkIndices.first);
@@ -252,26 +262,47 @@ class RoutePreviewData {
             ? _fareRangeLabel(journey)
             : null;
 
-    final walkSeconds = journey.walkDuration.inSeconds;
+    Duration durationFor(int index) =>
+        walkEstimates?[index]?.duration ??
+        journey.segments[index].estimatedDuration;
+
+    final adjustedTotal = stageMode
+        ? (walkIndices.isEmpty
+            ? journey.walkDuration
+            : durationFor(walkIndices.first))
+        : Duration(
+            seconds: journey.segments.asMap().entries.fold<int>(
+                  0,
+                  (sum, entry) => sum + durationFor(entry.key).inSeconds,
+                ),
+          );
+
+    final walkSeconds = stageMode && walkIndices.isNotEmpty
+        ? durationFor(walkIndices.first).inSeconds
+        : journey.walkDuration.inSeconds;
     final stageWalkMinutes = stageMode && walkSeconds > 0
         ? (walkSeconds ~/ 60 + (walkSeconds % 60 >= 30 ? 1 : 0))
             .clamp(1, 999)
             .toInt()
         : null;
 
+    final hasApproximateEstimate = walkEstimates?.values
+            .any((estimate) => estimate.isRoadResult && estimate.isApproximate) ??
+        false;
+
     return RoutePreviewData(
       title: title,
       subtitle: subtitle,
       routeLabel: routeLabel,
-      totalDuration:
-          stageMode ? journey.walkDuration : journey.totalEstimatedDuration,
+      totalDuration: adjustedTotal,
       firstWalk: firstWalk,
       ride: ride,
       lastWalk: lastWalk,
       rideCount: stageMode ? 0 : rideIndices.length,
       boardingStageName: stageMode ? null : boardingStageName,
       fareLabel: fareLabel,
-      approximateRoute: journey.hasApproximateSegment,
+      approximateRoute:
+          journey.hasApproximateSegment || hasApproximateEstimate,
       hasCar: carIndices.isNotEmpty,
       stageWalkMinutes: stageWalkMinutes,
     );

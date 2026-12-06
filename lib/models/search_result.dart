@@ -1,4 +1,9 @@
 class SearchResult {
+  /// Shown instead of a boarding stage when the chosen place has no matatu
+  /// corridor within 400 m. The result is still selectable and can be reached
+  /// by walking or driving.
+  static const String noMatatuRouteLabel = 'No matatu route nearby';
+
   final String query;
   final double lat;
   final double lng;
@@ -66,7 +71,7 @@ class SearchResult {
       resolvedLabel: resolvedLabel,
       secondaryLine: secondaryLine,
       matchedCorridorName: null,
-      nearestStageName: 'No transit data nearby',
+      nearestStageName: SearchResult.noMatatuRouteLabel,
       nearestStageLat: lat,
       nearestStageLng: lng,
       routeNumbers: const [],

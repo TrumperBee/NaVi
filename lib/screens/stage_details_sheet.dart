@@ -1,16 +1,18 @@
+import 'dart:async';
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:latlong2/latlong.dart' hide DistanceCalculator;
-import 'dart:math' show max;
+import 'package:latlong2/latlong.dart';
 
 // Fix imports - use navi_app
 import 'package:navi_app/models/transport_models.dart';
 import 'package:navi_app/services/prediction_service.dart';
 import 'package:navi_app/services/database_service.dart';
+import 'package:navi_app/services/walk_estimate_service.dart';
 import 'package:navi_app/providers/app_state_provider.dart';
 import 'package:navi_app/utils/constants.dart';
 import 'package:navi_app/data/seed_data.dart';
-import 'package:navi_app/services/distance_calculator.dart';
 import 'package:navi_app/services/stage_route_summary.dart';
 import 'package:navi_app/utils/distance_formatter.dart';
 import 'package:navi_app/design/navi_colors.dart';
@@ -65,16 +67,39 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
   /// route did nothing at all.
   String? _selectedSummaryNumber;
 
+  /// Walking estimate from the user's location to this stage.
+  WalkEstimate? _walkEstimate;
+  StreamSubscription<WalkEstimate>? _walkEstimateSubscription;
+
   @override
   void initState() {
     super.initState();
     _loadRoutes();
     _loadSummaries();
+    _loadWalkEstimate();
+  }
+
+  @override
+  void dispose() {
+    _walkEstimateSubscription?.cancel();
+    super.dispose();
+  }
+
+  void _loadWalkEstimate() {
+    final user = widget.userLocation;
+    if (user == null) return;
+    final stageLoc = LatLng(widget.stage.lat, widget.stage.lng);
+    _walkEstimateSubscription =
+        WalkEstimateService.shared.estimate(user, stageLoc).listen((estimate) {
+      if (!mounted) return;
+      setState(() => _walkEstimate = estimate);
+    });
   }
 
   Future<void> _loadSummaries() async {
     final summaries = await StageRouteSummaries.loadForStage(widget.stage);
-    final frequency = await StageRouteSummaries.loadStageFrequency(widget.stage);
+    final frequency =
+        await StageRouteSummaries.loadStageFrequency(widget.stage);
     if (!mounted) return;
     setState(() {
       _routeSummaries = summaries;
@@ -90,11 +115,11 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
 
     try {
       final routes = await _databaseService.getRoutesByStage(widget.stage.id);
-      
+
       setState(() {
         _routes = routes;
         _isLoadingRoutes = false;
-        
+
         // Select first route by default if available
         if (_routes.isNotEmpty) {
           _selectedRoute = _routes.first;
@@ -128,7 +153,7 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
         stageId: widget.stage.id,
         routeId: route.id,
       );
-      
+
       setState(() {
         _predictionResult = prediction;
         _isLoadingPrediction = false;
@@ -138,19 +163,6 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
         _isLoadingPrediction = false;
       });
     }
-  }
-
-  /// "How far + how long to walk" to this stage, computed from the SAME live
-  /// position the home screen uses, via the single shared
-  /// [DistanceCalculator]. No independent GPS fetch and no hardcoded fallback
-  /// coordinate — so this sheet always agrees with the nearest-stage card.
-  WalkDistanceResult? get _walkDistance {
-    final user = widget.userLocation;
-    if (user == null) return null;
-    return DistanceCalculator.walkingDistanceAndTime(
-      user,
-      LatLng(widget.stage.lat, widget.stage.lng),
-    );
   }
 
   void _navigateToSubmit() {
@@ -169,7 +181,7 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
       _selectedRoute = route;
     });
     _loadPrediction(route);
-    
+
     // Update selected route in provider
     Provider.of<AppStateProvider>(context, listen: false).selectRoute(route);
   }
@@ -184,7 +196,7 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
   }
 
   Widget _buildHeader() {
-    final walk = _walkDistance;
+    final walk = _walkEstimate;
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -256,10 +268,11 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.directions_walk, size: 16, color: Colors.white.withValues(alpha: 0.9)),
+                  Icon(Icons.directions_walk,
+                      size: 16, color: Colors.white.withValues(alpha: 0.9)),
                   const SizedBox(width: 4),
                   Text(
-                    '${DistanceFormatter.format(walk.distanceMeters)} · ${max(1, (walk.walkDuration / 60).round())} min walk',
+                    '${walk.prefix}${DistanceFormatter.format(walk.distanceMeters)} · ${walk.prefix}${max(1, (walk.duration.inSeconds / 60).round())} min walk',
                     style: TextStyle(
                       fontSize: 12,
                       color: Colors.white.withValues(alpha: 0.9),
@@ -473,7 +486,7 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
         itemBuilder: (context, index) {
           final route = _routes[index];
           final isSelected = _selectedRoute?.id == route.id;
-          
+
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: FilterChip(
@@ -516,19 +529,20 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
 
     // Plain commuter language, never statistics. If the prediction is only a
     // synthetic default (no real reports yet), show the GTFS headway
-    // frequency instead — or the honest "not recorded yet" when the bundle
+    // frequency instead — or the honest "not recorded" note when the bundle
     // has no headway data for this stage's time band.
     final prediction = _predictionResult;
-    final hasRealReports = prediction != null &&
-        ((prediction['reportCount'] as int?) ?? 0) > 0;
+    final hasRealReports =
+        prediction != null && ((prediction['reportCount'] as int?) ?? 0) > 0;
     final rawData = prediction?['data'];
-    final lower = rawData is Map ? (rawData['lower'] as num?)?.toDouble() : null;
-    final upper = rawData is Map ? (rawData['upper'] as num?)?.toDouble() : null;
+    final lower =
+        rawData is Map ? (rawData['lower'] as num?)?.toDouble() : null;
+    final upper =
+        rawData is Map ? (rawData['upper'] as num?)?.toDouble() : null;
 
     final String message;
     if (hasRealReports && lower != null && upper != null) {
-      message =
-          'Matatus arrive every ${lower.round()}–${upper.round()} min';
+      message = 'Matatus arrive every ${lower.round()}–${upper.round()} min';
     } else {
       message = _frequencyText;
     }
@@ -537,8 +551,8 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
       margin: const EdgeInsets.all(16),
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: NaviColors.surface(
-            Theme.of(context).brightness == Brightness.dark),
+        color:
+            NaviColors.surface(Theme.of(context).brightness == Brightness.dark),
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
@@ -597,7 +611,7 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
             ),
           ),
           const SizedBox(width: 12),
-          
+
           // Report Wait button
           Expanded(
             child: OutlinedButton.icon(
@@ -626,8 +640,8 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: NaviColors.surface(
-            Theme.of(context).brightness == Brightness.dark),
+        color:
+            NaviColors.surface(Theme.of(context).brightness == Brightness.dark),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
             color: NaviColors.dividerC(
@@ -667,7 +681,7 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
             ],
           ),
           const SizedBox(height: 12),
-          
+
           // Sacco info
           Row(
             children: [
@@ -686,7 +700,7 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
               ),
             ],
           ),
-          
+
           if (_selectedRoute!.description != null) ...[
             const SizedBox(height: 8),
             Text(
@@ -698,9 +712,9 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
               ),
             ),
           ],
-          
+
           const SizedBox(height: 12),
-          
+
           // Major stops
           Text(
             'Major Stops:',
@@ -769,7 +783,7 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
                     _buildWaitTimeCard(),
                     _buildRouteInfo(),
                     _buildActionButtons(),
-                    
+
                     // Extra padding at bottom
                     const SizedBox(height: 20),
                   ],

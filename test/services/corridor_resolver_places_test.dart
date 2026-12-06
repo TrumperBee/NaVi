@@ -41,11 +41,12 @@ void main() {
       expect(result.distanceToStageMeters, lessThan(1500));
     });
 
-    test('a place off every corridor reports local no-transit, not a crash', () {
+    test('a place off every corridor stays selectable and marked no-matatu', () {
       final roysambu = PlaceRegistry.findByName('Roysambu')!;
       final result = CorridorResolver.resolvePlace(roysambu, query: 'Roysambu');
       expect(result.resolvedLabel, 'Roysambu');
       expect(result.source, SearchResultSource.localPlace);
+      expect(result.nearestStageName, SearchResult.noMatatuRouteLabel);
       expect(result.routeNumbers, isEmpty);
     });
 
