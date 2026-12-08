@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:navi_app/core/theme.dart';
 import 'package:navi_app/models/app_settings.dart';
 import 'package:navi_app/models/journey_record.dart';
+import 'package:navi_app/models/transport_models.dart';
 import 'package:navi_app/models/travel_mode.dart';
 import 'package:navi_app/services/database/local_storage_service.dart';
 import 'package:navi_app/services/journey_planner_service.dart';
@@ -42,6 +43,7 @@ class SettingsService extends ChangeNotifier {
   static const String _kTotalContributions = '${_prefix}total_contributions';
   static const String _kSpeedUnit = '${_prefix}speed_unit';
   static const String _kJourneyRecords = '${_prefix}journey_records';
+  static const String _kSavedStages = '${_prefix}saved_stages';
 
   /// Cap on how many completed trips are retained before the oldest are
   /// dropped, keeping the SharedPreferences entry small.
@@ -72,6 +74,9 @@ class SettingsService extends ChangeNotifier {
   /// Completed trips, newest first. Source of truth for the Profile stats
   /// ("Trips", "Stages") and detailed journey history.
   List<JourneyRecord> _journeyRecords = [];
+
+  /// Stages bookmarked from the Stage Details sheet, newest first.
+  List<StageModel> _savedStages = [];
 
   /// Saved destinations, keyed by prefs key. Null value slot means unset.
   final Map<String, SavedPlace> _savedPlaces = {
@@ -112,6 +117,13 @@ class SettingsService extends ChangeNotifier {
   /// Completed trips, newest first (read-only view of the internal list).
   List<JourneyRecord> get journeyRecords => List.unmodifiable(_journeyRecords);
 
+  /// Stages saved with the bookmark on the Stage Details sheet.
+  List<StageModel> get savedStages => List.unmodifiable(_savedStages);
+
+  /// Whether [stageId] is currently bookmarked in Saved.
+  bool isStageSaved(String stageId) =>
+      _savedStages.any((stage) => stage.id == stageId);
+
   /// Distinct alighting stages visited across all completed trips — the
   /// Profile "Stages" / "contribution" metric.
   int get distinctStages =>
@@ -137,39 +149,44 @@ class SettingsService extends ChangeNotifier {
         prefs.getString(_kDistanceUnit) ?? _storage.distanceUnit,
       ),
       darkMode: _bool(prefs, _kDarkMode, _storage.isDarkTheme),
-      avoidBusyJunctions: _bool(
-          prefs, _kAvoidBusyJunctions, _storage.avoidBusyJunctions),
-      preferWalkingPaths: _bool(
-          prefs, _kPreferWalkingPaths, _storage.preferWalkingPaths),
-      highAccuracyMode: _bool(
-          prefs, _kHighAccuracyMode, _storage.highAccuracyMode),
-      voiceGuidanceEnabled: _bool(
-          prefs, _kVoiceGuidance, _storage.voiceGuidanceEnabled),
-      notificationsEnabled: _bool(
-          prefs, _kNotifications, _storage.notificationsEnabled),
+      avoidBusyJunctions:
+          _bool(prefs, _kAvoidBusyJunctions, _storage.avoidBusyJunctions),
+      preferWalkingPaths:
+          _bool(prefs, _kPreferWalkingPaths, _storage.preferWalkingPaths),
+      highAccuracyMode:
+          _bool(prefs, _kHighAccuracyMode, _storage.highAccuracyMode),
+      voiceGuidanceEnabled:
+          _bool(prefs, _kVoiceGuidance, _storage.voiceGuidanceEnabled),
+      notificationsEnabled:
+          _bool(prefs, _kNotifications, _storage.notificationsEnabled),
       useGtfsPlanner: _bool(prefs, _kUseGtfsPlanner, true),
     );
 
     _locationSharingEnabled =
         prefs.getBool(_kLocationSharing) ?? _storage.locationSharingEnabled;
-    _defaultNavigationMode = prefs.getString(_kDefaultNavMode) ??
-        _storage.defaultNavigationMode;
+    _defaultNavigationMode =
+        prefs.getString(_kDefaultNavMode) ?? _storage.defaultNavigationMode;
     _routePreference =
         prefs.getString(_kRoutePreference) ?? _storage.routePreference;
     _language = prefs.getString(_kLanguage) ?? _storage.language;
-    _offlineModeEnabled = _bool(prefs, _kOfflineMode, _storage.offlineModeEnabled);
-    _reportsSubmitted = prefs.getInt(_kReportsSubmitted) ??
-        _storage.reportsSubmitted;
+    _offlineModeEnabled =
+        _bool(prefs, _kOfflineMode, _storage.offlineModeEnabled);
+    _reportsSubmitted =
+        prefs.getInt(_kReportsSubmitted) ?? _storage.reportsSubmitted;
     _totalKmTraveled =
         prefs.getDouble(_kTotalKmTraveled) ?? _storage.totalKmTraveled;
-    _completedJourneys = prefs.getInt(_kCompletedJourneys) ??
-        _storage.completedJourneys;
-    _totalContributions = prefs.getInt(_kTotalContributions) ??
-        _storage.totalContributions;
+    _completedJourneys =
+        prefs.getInt(_kCompletedJourneys) ?? _storage.completedJourneys;
+    _totalContributions =
+        prefs.getInt(_kTotalContributions) ?? _storage.totalContributions;
 
-    _journeyRecords = _decodeJourneyRecords(prefs.getStringList(_kJourneyRecords));
+    _journeyRecords =
+        _decodeJourneyRecords(prefs.getStringList(_kJourneyRecords));
+    _savedStages = _decodeSavedStages(prefs.getStringList(_kSavedStages));
 
-    _loadSavedPlace(_kPlaceHome, _storage.getDoubleSetting('fav_home_lat'),
+    _loadSavedPlace(
+        _kPlaceHome,
+        _storage.getDoubleSetting('fav_home_lat'),
         _storage.getDoubleSetting('fav_home_lng'),
         _storage.getStringSetting('fav_home_name', defaultValue: 'Home'));
     _loadSavedPlace(
@@ -189,8 +206,8 @@ class SettingsService extends ChangeNotifier {
 
   /// Loads one persisted place as JSON, falling back to the legacy Hive
   /// `fav_*` triple of `{lat,lng,name}` so existing users keep their marks.
-  void _loadSavedPlace(String key, double legacyLat, double legacyLng,
-      String legacyLabel) {
+  void _loadSavedPlace(
+      String key, double legacyLat, double legacyLng, String legacyLabel) {
     final raw = _prefs!.getString(key);
     if (raw != null) {
       try {
@@ -201,8 +218,8 @@ class SettingsService extends ChangeNotifier {
       }
     }
     if (legacyLat != 0 && legacyLng != 0) {
-      _savedPlaces[key] = SavedPlace(
-          lat: legacyLat, lng: legacyLng, label: legacyLabel);
+      _savedPlaces[key] =
+          SavedPlace(lat: legacyLat, lng: legacyLng, label: legacyLabel);
       _prefs!.setString(key, _savedPlaces[key]!.toJson());
     } else {
       _savedPlaces[key] = const SavedPlace.empty();
@@ -227,6 +244,24 @@ class SettingsService extends ChangeNotifier {
     return records;
   }
 
+  /// Decodes bookmarked stages. Unknown/corrupt rows are skipped so a bad
+  /// entry can never stop settings from loading.
+  List<StageModel> _decodeSavedStages(List<String>? rawList) {
+    if (rawList == null) return [];
+    final stages = <StageModel>[];
+    for (final raw in rawList) {
+      try {
+        final map = jsonDecode(raw) as Map<String, dynamic>;
+        final id = (map['id'] as String?) ?? '';
+        if (id.isEmpty) continue;
+        stages.add(StageModel.fromMap(map, id));
+      } catch (_) {
+        // Skip malformed entries.
+      }
+    }
+    return stages;
+  }
+
   void _syncDependentServices() {
     NavigationService().setDistanceUnit(_settings.distanceUnit);
     DistanceFormatter.currentUnit = _settings.distanceUnit;
@@ -249,7 +284,8 @@ class SettingsService extends ChangeNotifier {
 
   // ==================== NOTIFICATIONS ====================
 
-  void toggleNotifications() => setNotificationsEnabled(!_settings.notificationsEnabled);
+  void toggleNotifications() =>
+      setNotificationsEnabled(!_settings.notificationsEnabled);
 
   void setNotificationsEnabled(bool enabled) {
     if (_settings.notificationsEnabled == enabled) return;
@@ -261,7 +297,8 @@ class SettingsService extends ChangeNotifier {
 
   // ==================== LOCATION SHARING ====================
 
-  void toggleLocationSharing() => setLocationSharingEnabled(!_locationSharingEnabled);
+  void toggleLocationSharing() =>
+      setLocationSharingEnabled(!_locationSharingEnabled);
 
   void setLocationSharingEnabled(bool enabled) {
     if (_locationSharingEnabled == enabled) return;
@@ -403,8 +440,7 @@ class SettingsService extends ChangeNotifier {
   Future<void> addJourneyRecord(JourneyRecord record) async {
     _journeyRecords.insert(0, record);
     if (_journeyRecords.length > _kMaxJourneyRecords) {
-      _journeyRecords =
-          _journeyRecords.sublist(0, _kMaxJourneyRecords);
+      _journeyRecords = _journeyRecords.sublist(0, _kMaxJourneyRecords);
     }
     recordJourneyCompletion(record.distanceKm);
     final prefs = _prefs;
@@ -412,6 +448,26 @@ class SettingsService extends ChangeNotifier {
       await prefs.setStringList(
         _kJourneyRecords,
         [for (final r in _journeyRecords) r.toJson()],
+      );
+    }
+    notifyListeners();
+  }
+
+  // ==================== SAVED STAGES ====================
+
+  /// Bookmarks [stage] into Saved, or removes it when it is already there.
+  /// Persisted as JSON so the Stage Details bookmark survives a relaunch.
+  Future<void> toggleSavedStage(StageModel stage) async {
+    if (isStageSaved(stage.id)) {
+      _savedStages.removeWhere((saved) => saved.id == stage.id);
+    } else {
+      _savedStages.insert(0, stage);
+    }
+    final prefs = _prefs;
+    if (prefs != null) {
+      await prefs.setStringList(
+        _kSavedStages,
+        [for (final saved in _savedStages) jsonEncode(saved.toMap())],
       );
     }
     notifyListeners();

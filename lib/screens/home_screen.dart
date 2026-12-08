@@ -56,6 +56,8 @@ import '../models/proximity_threshold.dart';
 import 'stage_details_sheet.dart';
 import 'navigation_overlay.dart';
 import 'profile_screen.dart';
+import 'journeys_screen.dart';
+import 'saved_places_screen.dart';
 import 'route_preview_screen.dart';
 import '../core/constants.dart';
 
@@ -143,6 +145,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<SavedDestination> _savedDestinations = [];
   bool _showSearch = false;
   bool _showJourneyPanel = false;
+
+  /// Which bottom-navigation tab is showing: 0 Home, 1 Journeys, 2 Saved.
+  /// The tab screens are hosted inside this shell so back always returns to
+  /// Home and only Home can leave the app.
+  int _tabIndex = 0;
+
+  /// True when the current Route Preview was opened from the search overlay,
+  /// so its back button can return there instead of dropping to Home.
+  bool _previewReturnToSearch = false;
 
   /// Amber proximity warning currently docked above the info panel; cleared
   /// on dismiss, by the ~4s auto-dismiss timer, or when the trip ends.
@@ -523,7 +534,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// Opens / closes the existing search experience from the header field.
   void _toggleSearch() {
-    setState(() => _showSearch = !_showSearch);
+    setState(() {
+      _showSearch = !_showSearch;
+      if (_showSearch) _tabIndex = 0;
+    });
     context.read<NavigationProvider>().setShowSearch(_showSearch);
   }
 
@@ -554,23 +568,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return source.substring(0, 1).toUpperCase();
   }
 
-  /// Bottom navigation: Home is this screen, Settings is the existing Settings
-  /// screen, and History falls back to the existing Profile screen because the
-  /// app has no standalone journey-history screen yet.
+  /// Opens the existing Settings screen from the header gear.
+  void _openSettings() {
+    Navigator.pushNamed(context, '/settings');
+  }
+
+  /// Returns from a tab screen to Home. Back from Journeys/Saved lands here,
+  /// never on the OS exit.
+  void _closeTab() {
+    if (_tabIndex == 0) return;
+    setState(() => _tabIndex = 0);
+  }
+
+  /// Bottom navigation: Home is this screen, Journeys lists completed trips,
+  /// Saved lists the Home/Work/Campus places. Both tab screens are hosted in
+  /// this shell, so they replace the Home content but never push a route.
   void _onTabSelected(int index) {
-    switch (index) {
-      case 0:
-        break;
-      case 1:
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const ProfileScreen()),
-        );
-        break;
-      case 2:
-        Navigator.pushNamed(context, '/settings');
-        break;
+    if (index == _tabIndex && index == 0) return;
+    setState(() {
+      _tabIndex = index;
+      // Tab screens are not shown over the search overlay or a preview.
+      if (index != 0) _showSearch = false;
+    });
+    if (index != 0) {
+      context.read<NavigationProvider>().setShowSearch(false);
     }
+    if (index == 2) _loadSavedDestinations();
   }
 
   void _toggleMapStyle() {
@@ -578,13 +601,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _zoomIn() {
+    if (_mapboxMap == null) {
+      _showMapNotReady();
+      return;
+    }
     _currentZoom = (_currentZoom + 0.5).clamp(11.0, 19.0);
     _mapboxMap?.setCamera(CameraOptions(zoom: _currentZoom));
   }
 
   void _zoomOut() {
+    if (_mapboxMap == null) {
+      _showMapNotReady();
+      return;
+    }
     _currentZoom = (_currentZoom - 0.5).clamp(11.0, 19.0);
     _mapboxMap?.setCamera(CameraOptions(zoom: _currentZoom));
+  }
+
+  /// Explains the one moment zoom has nowhere to send its command, instead of
+  /// swallowing the tap while the style is still loading.
+  void _showMapNotReady() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(content: Text('Map is still loading…')),
+      );
   }
 
   /// Snaps the live camera back to north after a two-finger rotation, without
@@ -620,6 +662,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     LatLng point, {
     StageModel? stagePreview,
     TravelMode? preferredMode,
+    bool returnToSearch = false,
   }) {
     if (point.latitude == 0 && point.longitude == 0) return;
     final settings = context.read<SettingsService>();
@@ -635,6 +678,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           highAccuracyMode: settings.highAccuracyMode,
         );
     setState(() {
+      _tabIndex = 0;
+      _showSearch = false;
+      _previewReturnToSearch = returnToSearch;
       _routeBuildFailed = false;
       _confirmedRouteKey = null;
       _confirmedJourney = null;
@@ -688,10 +734,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// Stable identity for a preview build. Mode is part of the confirmed key so
   /// switching Matatu/Walk/Car can never reuse the previous mode's line.
-  static String _routeSignature(PathOption? path) => path != null &&
-          path.routeNumbers.isNotEmpty
-      ? path.routeNumbers.join('|')
-      : 'direct';
+  static String _routeSignature(PathOption? path) =>
+      path != null && path.routeNumbers.isNotEmpty
+          ? path.routeNumbers.join('|')
+          : 'direct';
 
   static String _endpointKey(NavigationProvider nav) {
     final end = nav.endPoint;
@@ -714,7 +760,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// One SearchResult shape for every mode, derived from the provider's
   /// selected Matatu path when there is one. Direct Walk/Car journeys ignore
   /// the staged fields, but keeping them identical avoids mode-dependent copy.
-  SearchResult _destinationSearchResult(NavigationProvider nav, PathOption? path) {
+  SearchResult _destinationSearchResult(
+      NavigationProvider nav, PathOption? path) {
     final label = nav.endName ?? 'Destination';
     final end = nav.endPoint!;
     return SearchResult(
@@ -722,13 +769,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       lat: end.latitude,
       lng: end.longitude,
       resolvedLabel: label,
-      matchedCorridorName: path != null &&
-              path.path.isNotEmpty &&
-              path.path.first is StageModel
-          ? (path.path.first as StageModel).corridor
-          : (path?.routeNumbers.isNotEmpty ?? false
-              ? path!.routeNumbers.first
-              : null),
+      matchedCorridorName:
+          path != null && path.path.isNotEmpty && path.path.first is StageModel
+              ? (path.path.first as StageModel).corridor
+              : (path?.routeNumbers.isNotEmpty ?? false
+                  ? path!.routeNumbers.first
+                  : null),
       nearestStageName:
           path != null && path.path.isNotEmpty ? path.path.last.name : label,
       nearestStageLat: end.latitude,
@@ -876,10 +922,42 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Start Journey needs a fixed origin and, for Matatu, a selected path.
+  /// These are exactly the two conditions [_startJourney] used to return on
+  /// silently; the preview now disables the button and names the blocker.
+  bool _canStartJourney(NavigationProvider nav) =>
+      _startBlockedReason(nav, nav.selectedPath) == null;
+
+  String? _startBlockedReason(
+      NavigationProvider nav, PathOption? selectedPath) {
+    final hasOrigin =
+        nav.plannedDeparture != null || nav.currentPosition != null;
+    if (!hasOrigin) return 'Waiting for your location…';
+    final mode =
+        _previewStage != null ? TravelMode.matatu : _selectedTravelMode;
+    if (mode == TravelMode.matatu && selectedPath == null) {
+      return 'No matatu route to this destination yet.';
+    }
+    return null;
+  }
+
   Future<void> _startJourney(
       NavigationProvider nav, JourneyProvider journey) async {
-    if (nav.endPoint == null) return;
-    final mode = _previewStage != null ? TravelMode.matatu : _selectedTravelMode;
+    // Defensive: the Start Journey button is disabled whenever the preview
+    // cannot start, but a stale tap still gets an explanation instead of
+    // nothing happening.
+    final blocker = _startBlockedReason(nav, nav.selectedPath);
+    if (nav.endPoint == null || blocker != null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(blocker ?? 'Choose a destination first.')),
+        );
+      return;
+    }
+    final mode =
+        _previewStage != null ? TravelMode.matatu : _selectedTravelMode;
     final path = nav.selectedPath;
     if (mode == TravelMode.matatu && path == null) return;
 
@@ -984,7 +1062,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         (live == null ? null : LatLng(live.latitude, live.longitude));
     if (endPoint == null || userPos == null) return;
 
-    final mode = _previewStage != null ? TravelMode.matatu : _selectedTravelMode;
+    final mode =
+        _previewStage != null ? TravelMode.matatu : _selectedTravelMode;
     final key = _confirmedKeyFor(nav, path, mode);
     if (_confirmedRouteKey == key) return;
 
@@ -1033,9 +1112,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _fitRoutePadded([
         for (final segment in journey.segments) ...segment.coordinates,
       ], padding: _previewMapPadding());
-      await _mapManager
-          .setPolylineAnnotations(RoutePreviewPolyline.build(journey,
-              isDark: settings.isDarkTheme));
+      await _mapManager.setPolylineAnnotations(
+          RoutePreviewPolyline.build(journey, isDark: settings.isDarkTheme));
       _applyPreTripMarkers();
     } catch (e) {
       debugPrint('[NAV] Confirmed route build failed: $e');
@@ -1147,6 +1225,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Route Preview back: return to the surface the preview was opened from —
+  /// the Stage Details sheet for a stage pick, the search overlay for a
+  /// search result — or the plain Home map otherwise. Never just drops the
+  /// user on the map with no trace of where they came from.
+  void _onPreviewBack() {
+    final nav = context.read<NavigationProvider>();
+    final stage = _previewStage;
+    final fromSearch = _previewReturnToSearch;
+    nav.clearNavigation();
+    setState(() => _previewReturnToSearch = false);
+    if (stage != null) {
+      _showStageDetails(stage);
+    } else if (fromSearch) {
+      setState(() => _showSearch = true);
+      nav.setShowSearch(true);
+    }
+  }
+
   /// Retry from the pre-trip error state: re-runs routing when the provider
   /// never produced a path, otherwise rebuilds the confirmed route from
   /// scratch for the already-selected path.
@@ -1176,7 +1272,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _recenterOnUser(NavigationProvider nav) {
     final pos = nav.currentPosition;
-    if (pos == null) return;
+    if (pos == null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Waiting for your location…'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      return;
+    }
     final userLatLng = LatLng(pos.latitude, pos.longitude);
     if (!_isWithinNairobi(pos.latitude, pos.longitude)) {
       _mapManager.flyTo(userLatLng, zoom: _navigationZoom);
@@ -1215,7 +1321,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final isDarkTheme = context.select<SettingsService, bool>((s) => s.isDarkTheme);
+    final isDarkTheme =
+        context.select<SettingsService, bool>((s) => s.isDarkTheme);
     final settings = context.read<SettingsService>();
     _syncSystemUiOverlay(isDarkTheme);
     // Keep the shared route renderer in the same theme as the map style, so a
@@ -1249,7 +1356,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final preTripSummary = _preTripSummary(
             selectedPath,
             _confirmedJourney,
-            mode: _previewStage != null ? TravelMode.matatu : _selectedTravelMode,
+            mode:
+                _previewStage != null ? TravelMode.matatu : _selectedTravelMode,
           );
 
           // The Active Navigation screen replaces the whole body once a live
@@ -1391,7 +1499,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final minSheetExtent = min(contentExtent, max(spaceExtent, 0.28))
               .clamp(0.28, 0.46)
               .toDouble();
-          final showsNearbySheet = !_showJourneyPanel &&
+          final showsNearbySheet = _tabIndex == 0 &&
+              !_showJourneyPanel &&
               !showPreTrip &&
               !(isNavigating && nav.endName != null);
           if (!showPreTrip && !_showSearch) _scheduleHeaderMeasure();
@@ -1409,53 +1518,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   end: Offset.zero,
                 ).animate(topAnim);
 
-                return Scaffold(
-                  backgroundColor: NaviColors.canvas(
-                      Theme.of(context).brightness == Brightness.dark),
-                  bottomNavigationBar: showActiveNav || showPreTrip
-                      ? null
-                      : (_showSearch
-                          ? null
-                          : HomeBottomNav(
-                              selectedIndex: 0,
-                              onSelected: _onTabSelected,
-                            )),
-                  body: showActiveNav
-                      ? NavigationOverlay(
-                          map: _buildMapZoneWidget(
-                            context,
-                            settings,
-                            nav,
-                            journey,
-                            currentPosition,
-                            endPoint,
-                            routePolyline,
-                            traveledRoute,
-                            remainingRoute,
-                            mapAnim,
-                            isJourneyActive: _activeJourneyVM.isJourneyActive,
-                          ),
-                          journey: _activeJourneyVM.activeJourney!,
-                          stages: _allStages,
-                          extras: _liveTripExtras,
-                          proximityMessage: _proximityMessage,
-                          onDismissProximity: _clearProximityMessage,
-                          voiceGuidanceEnabled: context.select<SettingsService, bool>(
-                              (s) => s.voiceGuidanceEnabled),
-                          onToggleVoiceGuidance: (value) {
-                            context
-                                .read<SettingsService>()
-                                .setVoiceGuidanceEnabled(value);
-                          },
-                          onEndTrip: _endActiveTrip,
-                          onZoomIn: _zoomIn,
-                          onZoomOut: _zoomOut,
-                          onResetBearing: _resetBearing,
-                        )
-                      : Stack(
-                          children: [
-                            // --- FULL-SCREEN MAP (entrance: fades in first) ---
-                            _buildMapZoneWidget(
+                return PopScope(
+                  // Back never exits from a tab or an overlay: it walks back to
+                  // Home first. Route Preview and the live trip register their
+                  // own PopScope children and intercept back before this.
+                  canPop: _tabIndex == 0 && !_showSearch && !showPreTrip,
+                  onPopInvokedWithResult: (didPop, result) {
+                    if (didPop) return;
+                    if (showPreTrip) {
+                      _onPreviewBack();
+                      return;
+                    }
+                    if (_showSearch) {
+                      setState(() => _showSearch = false);
+                      nav.setShowSearch(false);
+                      return;
+                    }
+                    if (_tabIndex != 0) setState(() => _tabIndex = 0);
+                  },
+                  child: Scaffold(
+                    backgroundColor: NaviColors.canvas(
+                        Theme.of(context).brightness == Brightness.dark),
+                    bottomNavigationBar: showActiveNav || showPreTrip
+                        ? null
+                        : (_showSearch
+                            ? null
+                            : HomeBottomNav(
+                                selectedIndex: _tabIndex,
+                                onSelected: _onTabSelected,
+                              )),
+                    body: showActiveNav
+                        ? NavigationOverlay(
+                            map: _buildMapZoneWidget(
                               context,
                               settings,
                               nav,
@@ -1466,229 +1560,299 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               traveledRoute,
                               remainingRoute,
                               mapAnim,
-                              isJourneyActive: false,
+                              isJourneyActive: _activeJourneyVM.isJourneyActive,
                             ),
-
-                            // --- NEARBY STAGES SHEET (home only). Sits under the header
-                            // in paint order so a very short screen never hides its drag
-                            // handle. Entrance: slides up from below. ---
-                            if (showsNearbySheet)
-                              Positioned.fill(
-                                child: SlideTransition(
-                                  position: Tween<Offset>(
-                                    begin: const Offset(0, 1),
-                                    end: Offset.zero,
-                                  ).animate(sheetAnim),
-                                  child: FadeTransition(
-                                    opacity: sheetAnim,
-                                    child: NearbyStagesSheet(
-                                      initialSize: minSheetExtent,
-                                      minSize: minSheetExtent,
-                                      maxSize: 0.85,
-                                      status: nearbyStatus,
-                                      entries: nearbyInRange,
-                                      distanceUnit: settings.distanceUnit,
-                                      onStageTap: (stage) => _showStageDetails(
-                                        stage,
-                                        userPosition: currentPosition,
-                                      ),
-                                      onSizeChanged: _onSheetExtentChanged,
-                                      onEnableLocation:
-                                          _requestLocationPermission,
-                                      onOpenSettings: _openLocationSettings,
-                                      permanentlyDenied:
-                                          _locationPermanentlyDenied,
-                                      onRetry: _requestLocationPermission,
-                                    ),
-                                  ),
-                                ),
-                              ),
-
-                            // --- TOP FLOATING HEADER PANEL: brand + avatar, search
-                            // + locate, Quick Go and the four shortcut tiles.
-                            // The Route Preview draws its own back + "Route
-                            // Details" bar, and the search overlay replaces the
-                            // panel while open. Entrance: slides down from above.
-                            if (!showPreTrip)
-                              Positioned(
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                child: SlideTransition(
-                                  position: topSlide,
-                                  child: FadeTransition(
-                                    opacity: topAnim,
-                                    child: SafeArea(
-                                      bottom: false,
-                                      child: Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                            16, 8, 16, 0),
-                                        child: _showSearch
-                                            ? const SizedBox.shrink()
-                                            : Column(
-                                                mainAxisSize: MainAxisSize.min,
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.stretch,
-                                                children: [
-                                                  HomeHeaderPanel(
-                                                    key: _headerPanelKey,
-                                                    userInitial: _userInitial,
-                                                    onAvatarTap: _openProfile,
-                                                    onSearchTap: _toggleSearch,
-                                                    onLocateTap: () =>
-                                                        _recenterOnUser(nav),
-                                                    onSeeAllQuickGo:
-                                                        _openSavedPlacesSheet,
-                                                    destinations:
-                                                        _savedDestinations,
-                                                    onDestinationTap:
-                                                        (destination) =>
-                                                            _startNavigation(
-                                                      destination.label,
-                                                      LatLng(
-                                                          destination.latitude,
-                                                          destination
-                                                              .longitude),
-                                                    ),
-                                                    onDestinationLongPress:
-                                                        _onAddFavorite,
-                                                    onSetDestination:
-                                                        _onAddFavorite,
-                                                    onSavedTap:
-                                                        _openSavedPlacesSheet,
-                                                  ),
-                                                ],
-                                              ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-
-                            // --- SEARCH OVERLAY ---
-                            if (_showSearch)
-                              Positioned(
-                                top: MediaQuery.of(context).padding.top + 8,
-                                left: 16,
-                                right: 16,
-                                bottom:
-                                    MediaQuery.of(context).size.height * 0.4,
-                                child: _buildSearchSection(context, nav),
-                              ),
-
-                            // --- MAP CONTROLS (right edge, 16dp above the sheet top).
-                            // Hidden when the sheet is expanded past 60% height, and
-                            // during the Route Preview, which brings its own re-fit
-                            // button. ---
-                            if (!_showSearch && !showPreTrip)
-                              ValueListenableBuilder<double>(
-                                valueListenable: _sheetExtent,
-                                builder: (context, rawExtent, _) {
-                                  final extent = rawExtent > 0
-                                      ? rawExtent
-                                      : minSheetExtent;
-                                  if (extent > 0.60) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  // Above the Home nearby sheet, or above the
-                                  // existing destination sheet (its initial
-                                  // 0.35 extent) in the navigating state.
-                                  final destinationSheet = !showPreTrip &&
-                                      isNavigating &&
-                                      nav.endName != null;
-                                  final anchoredHeight = showsNearbySheet
-                                      ? safeBodyHeight * extent + 16
-                                      : (destinationSheet
-                                          ? safeBodyHeight * 0.35 + 16
-                                          : media.padding.bottom + 16);
-                                  return Positioned(
-                                    right: 16,
-                                    bottom: anchoredHeight,
-                                    child: FadeTransition(
-                                      opacity: mapAnim,
-                                      child: HomeMapControls(
-                                        satellite: _satelliteEnabled,
-                                        onToggleLayers: _toggleMapStyle,
-                                        onZoomIn: _zoomIn,
-                                        onZoomOut: _zoomOut,
-                                        onRecenter: () => _recenterOnUser(nav),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-
-                            // --- DESTINATION SHEET: the existing destination / route
-                            // panel, kept only for the pre-journey navigating state.
-                            // The Home state above uses the Nearby Stages sheet. ---
-                            if (!_showJourneyPanel &&
-                                !showPreTrip &&
-                                isNavigating &&
-                                nav.endName != null)
-                              _buildBottomSheet(
+                            journey: _activeJourneyVM.activeJourney!,
+                            stages: _allStages,
+                            extras: _liveTripExtras,
+                            proximityMessage: _proximityMessage,
+                            onDismissProximity: _clearProximityMessage,
+                            voiceGuidanceEnabled:
+                                context.select<SettingsService, bool>(
+                                    (s) => s.voiceGuidanceEnabled),
+                            onToggleVoiceGuidance: (value) {
+                              context
+                                  .read<SettingsService>()
+                                  .setVoiceGuidanceEnabled(value);
+                            },
+                            onEndTrip: _endActiveTrip,
+                            onZoomIn: _zoomIn,
+                            onZoomOut: _zoomOut,
+                            onResetBearing: _resetBearing,
+                          )
+                        : Stack(
+                            children: [
+                              // --- FULL-SCREEN MAP (entrance: fades in first) ---
+                              _buildMapZoneWidget(
                                 context,
+                                settings,
                                 nav,
                                 journey,
                                 currentPosition,
-                                selectedPath,
-                                pathOptions,
-                                settings,
-                                sheetAnim,
-                                preTripSummary,
+                                endPoint,
+                                routePolyline,
+                                traveledRoute,
+                                remainingRoute,
+                                mapAnim,
+                                isJourneyActive: false,
                               ),
 
-                            // --- ROUTE PREVIEW: replaces the old pre-trip card
-                            // and the "To …" header. The map stays underneath
-                            // (same MapWidget instance); this layer owns only the
-                            // back bar, the re-fit button and the sheet. ---
-                            if (showPreTrip)
-                              Positioned.fill(
-                                child: RoutePreviewScreen(
-                                  mode: _previewStage != null
-                                      ? RoutePreviewMode.stage
-                                      : RoutePreviewMode.destination,
-                                  journey: _confirmedJourney,
-                                  selectedPath: selectedPath,
-                                  pathOptions: pathOptions,
-                                  stages: _allStages,
-                                  extras: _previewExtras,
-                                  stage: _previewStage,
-                                  stageRoutes: _previewStageRoutes,
-                                  destinationLabel:
-                                      nav.endName ?? 'Destination',
-                                  selectedTravelMode: _previewStage != null
-                                      ? TravelMode.matatu
-                                      : _selectedTravelMode,
-                                  routeOptions: _routeOptions,
-                                  onTravelModeChanged: _previewStage == null
-                                      ? _onTravelModeChanged
-                                      : null,
-                                  loading: preTripLoading,
-                                  error: preTripError,
-                                  onBack: () => nav.clearNavigation(),
-                                  onStartJourney: () =>
-                                      _startJourney(nav, journey),
-                                  onSelectOption: (option) =>
-                                      nav.selectPathOption(option),
-                                  onRetry: () => _retryPreTrip(nav),
-                                  onFitRoute: () {
-                                    final confirmed = _confirmedJourney;
-                                    if (confirmed == null) return;
-                                    _fitRoutePadded(
-                                      [
-                                        for (final segment
-                                            in confirmed.segments)
-                                          ...segment.coordinates,
-                                      ],
-                                      padding: _previewMapPadding(),
+                              // --- NEARBY STAGES SHEET (home only). Sits under the header
+                              // in paint order so a very short screen never hides its drag
+                              // handle. Entrance: slides up from below. ---
+                              if (showsNearbySheet)
+                                Positioned.fill(
+                                  child: SlideTransition(
+                                    position: Tween<Offset>(
+                                      begin: const Offset(0, 1),
+                                      end: Offset.zero,
+                                    ).animate(sheetAnim),
+                                    child: FadeTransition(
+                                      opacity: sheetAnim,
+                                      child: NearbyStagesSheet(
+                                        initialSize: minSheetExtent,
+                                        minSize: minSheetExtent,
+                                        maxSize: 0.85,
+                                        status: nearbyStatus,
+                                        entries: nearbyInRange,
+                                        distanceUnit: settings.distanceUnit,
+                                        onStageTap: (stage) =>
+                                            _showStageDetails(
+                                          stage,
+                                          userPosition: currentPosition,
+                                        ),
+                                        onSizeChanged: _onSheetExtentChanged,
+                                        onEnableLocation:
+                                            _requestLocationPermission,
+                                        onOpenSettings: _openLocationSettings,
+                                        permanentlyDenied:
+                                            _locationPermanentlyDenied,
+                                        onRetry: _requestLocationPermission,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+
+                              // --- TOP FLOATING HEADER PANEL: brand + avatar, search
+                              // + locate, Quick Go and the four shortcut tiles.
+                              // The Route Preview draws its own back + "Route
+                              // Details" bar, and the search overlay replaces the
+                              // panel while open. Entrance: slides down from above.
+                              if (!showPreTrip && _tabIndex == 0)
+                                Positioned(
+                                  top: 0,
+                                  left: 0,
+                                  right: 0,
+                                  child: SlideTransition(
+                                    position: topSlide,
+                                    child: FadeTransition(
+                                      opacity: topAnim,
+                                      child: SafeArea(
+                                        bottom: false,
+                                        child: Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                              16, 8, 16, 0),
+                                          child: _showSearch
+                                              ? const SizedBox.shrink()
+                                              : Column(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment
+                                                          .stretch,
+                                                  children: [
+                                                    HomeHeaderPanel(
+                                                      key: _headerPanelKey,
+                                                      userInitial: _userInitial,
+                                                      onAvatarTap: _openProfile,
+                                                      onSettingsTap:
+                                                          _openSettings,
+                                                      onSearchTap:
+                                                          _toggleSearch,
+                                                      onLocateTap: () =>
+                                                          _recenterOnUser(nav),
+                                                      onSeeAllQuickGo:
+                                                          _openSavedPlacesSheet,
+                                                      destinations:
+                                                          _savedDestinations,
+                                                      onDestinationTap:
+                                                          (destination) =>
+                                                              _startNavigation(
+                                                        destination.label,
+                                                        LatLng(
+                                                            destination
+                                                                .latitude,
+                                                            destination
+                                                                .longitude),
+                                                      ),
+                                                      onDestinationLongPress:
+                                                          _onAddFavorite,
+                                                      onSetDestination:
+                                                          _onAddFavorite,
+                                                      onSavedTap:
+                                                          _openSavedPlacesSheet,
+                                                    ),
+                                                  ],
+                                                ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+
+                              // --- SEARCH OVERLAY ---
+                              if (_showSearch)
+                                Positioned(
+                                  top: MediaQuery.of(context).padding.top + 8,
+                                  left: 16,
+                                  right: 16,
+                                  bottom:
+                                      MediaQuery.of(context).size.height * 0.4,
+                                  child: _buildSearchSection(context, nav),
+                                ),
+
+                              // --- MAP CONTROLS (right edge, 16dp above the sheet top).
+                              // Hidden when the sheet is expanded past 60% height, and
+                              // during the Route Preview, which brings its own re-fit
+                              // button. ---
+                              if (!_showSearch &&
+                                  !showPreTrip &&
+                                  _tabIndex == 0)
+                                ValueListenableBuilder<double>(
+                                  valueListenable: _sheetExtent,
+                                  builder: (context, rawExtent, _) {
+                                    final extent = rawExtent > 0
+                                        ? rawExtent
+                                        : minSheetExtent;
+                                    if (extent > 0.60) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    // Above the Home nearby sheet, or above the
+                                    // existing destination sheet (its initial
+                                    // 0.35 extent) in the navigating state.
+                                    final destinationSheet = !showPreTrip &&
+                                        isNavigating &&
+                                        nav.endName != null;
+                                    final anchoredHeight = showsNearbySheet
+                                        ? safeBodyHeight * extent + 16
+                                        : (destinationSheet
+                                            ? safeBodyHeight * 0.35 + 16
+                                            : media.padding.bottom + 16);
+                                    return Positioned(
+                                      right: 16,
+                                      bottom: anchoredHeight,
+                                      child: FadeTransition(
+                                        opacity: mapAnim,
+                                        child: HomeMapControls(
+                                          satellite: _satelliteEnabled,
+                                          onToggleLayers: _toggleMapStyle,
+                                          onZoomIn: _zoomIn,
+                                          onZoomOut: _zoomOut,
+                                          onRecenter: () =>
+                                              _recenterOnUser(nav),
+                                          canRecenter: currentPosition != null,
+                                        ),
+                                      ),
                                     );
                                   },
-                                  onSheetExtentChanged: (extent) =>
-                                      _previewSheetExtent = extent,
                                 ),
-                              ),
-                          ],
-                        ),
+
+                              // --- DESTINATION SHEET: the existing destination / route
+                              // panel, kept only for the pre-journey navigating state.
+                              // The Home state above uses the Nearby Stages sheet. ---
+                              if (!_showJourneyPanel &&
+                                  !showPreTrip &&
+                                  isNavigating &&
+                                  nav.endName != null)
+                                _buildBottomSheet(
+                                  context,
+                                  nav,
+                                  journey,
+                                  currentPosition,
+                                  selectedPath,
+                                  pathOptions,
+                                  settings,
+                                  sheetAnim,
+                                  preTripSummary,
+                                ),
+
+                              // --- ROUTE PREVIEW: replaces the old pre-trip card
+                              // and the "To …" header. The map stays underneath
+                              // (same MapWidget instance); this layer owns only the
+                              // back bar, the re-fit button and the sheet. ---
+                              if (showPreTrip)
+                                Positioned.fill(
+                                  child: RoutePreviewScreen(
+                                    mode: _previewStage != null
+                                        ? RoutePreviewMode.stage
+                                        : RoutePreviewMode.destination,
+                                    journey: _confirmedJourney,
+                                    selectedPath: selectedPath,
+                                    pathOptions: pathOptions,
+                                    stages: _allStages,
+                                    extras: _previewExtras,
+                                    stage: _previewStage,
+                                    stageRoutes: _previewStageRoutes,
+                                    destinationLabel:
+                                        nav.endName ?? 'Destination',
+                                    selectedTravelMode: _previewStage != null
+                                        ? TravelMode.matatu
+                                        : _selectedTravelMode,
+                                    routeOptions: _routeOptions,
+                                    onTravelModeChanged: _previewStage == null
+                                        ? _onTravelModeChanged
+                                        : null,
+                                    loading: preTripLoading,
+                                    error: preTripError,
+                                    canStartJourney: _canStartJourney(nav),
+                                    startBlockedReason:
+                                        _startBlockedReason(nav, selectedPath),
+                                    onBack: _onPreviewBack,
+                                    onStartJourney: () =>
+                                        _startJourney(nav, journey),
+                                    onSelectOption: (option) =>
+                                        nav.selectPathOption(option),
+                                    onRetry: () => _retryPreTrip(nav),
+                                    onFitRoute: () {
+                                      final confirmed = _confirmedJourney;
+                                      if (confirmed == null) return;
+                                      _fitRoutePadded(
+                                        [
+                                          for (final segment
+                                              in confirmed.segments)
+                                            ...segment.coordinates,
+                                        ],
+                                        padding: _previewMapPadding(),
+                                      );
+                                    },
+                                    onSheetExtentChanged: (extent) =>
+                                        _previewSheetExtent = extent,
+                                  ),
+                                ),
+
+                              // --- TAB SCREENS: Journeys / Saved. They live in
+                              // this shell (not a pushed route), so the Home back
+                              // handler above always returns here first.
+                              if (_tabIndex == 1)
+                                Positioned.fill(
+                                  child: JourneysScreen(onBack: _closeTab),
+                                ),
+                              if (_tabIndex == 2)
+                                Positioned.fill(
+                                  child: SavedPlacesScreen(
+                                    onBack: _closeTab,
+                                    onDestinationTap: (destination) {
+                                      _startNavigation(
+                                        destination.label,
+                                        LatLng(destination.latitude,
+                                            destination.longitude),
+                                      );
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
+                  ),
                 );
               },
             ),
@@ -1823,8 +1987,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               nav.currentPosition!.latitude, nav.currentPosition!.longitude)
           : null,
       onSelectDestination: (name, point, {TravelMode? preferredMode}) {
-        setState(() => _showSearch = false);
-        _startNavigation(name, point, preferredMode: preferredMode);
+        _startNavigation(
+          name,
+          point,
+          preferredMode: preferredMode,
+          returnToSearch: true,
+        );
       },
       onClose: () {
         setState(() => _showSearch = false);
@@ -2146,8 +2314,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildRouteSteps(PathOption path) {
     final steps = <Widget>[];
-    final stopNames =
-        path.path.where((n) => n.type == 'stage').map((n) => n.displayName).toList();
+    final stopNames = path.path
+        .where((n) => n.type == 'stage')
+        .map((n) => n.displayName)
+        .toList();
     if (stopNames.isNotEmpty) {
       steps.add(_routeStep('Board at ${stopNames.first}', Icons.directions_bus,
           AppConstants.nairobiGreen));

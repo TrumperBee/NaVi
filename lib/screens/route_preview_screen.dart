@@ -41,6 +41,12 @@ class RoutePreviewScreen extends StatefulWidget {
   final bool error;
   final VoidCallback onBack;
   final VoidCallback onStartJourney;
+
+  /// False when the Start Journey action would be a no-op; the sheet then
+  /// disables the button and shows [startBlockedReason].
+  final bool canStartJourney;
+  final String? startBlockedReason;
+
   final ValueChanged<PathOption> onSelectOption;
   final VoidCallback onRetry;
   final VoidCallback? onFitRoute;
@@ -65,6 +71,8 @@ class RoutePreviewScreen extends StatefulWidget {
     this.error = false,
     required this.onBack,
     required this.onStartJourney,
+    this.canStartJourney = true,
+    this.startBlockedReason,
     required this.onSelectOption,
     required this.onRetry,
     this.onFitRoute,
@@ -74,14 +82,28 @@ class RoutePreviewScreen extends StatefulWidget {
   /// The sheet's maximum height as a fraction of the screen.
   static const double maxExtent = 0.9;
 
-  /// The sheet's minimum draggable height.
+  /// Absolute floor for the draggable height, in case a tiny viewport makes the
+  /// compact target smaller than this fraction.
   static const double minExtent = 0.28;
+
+  /// The compact resting height keeps the header, the four metrics and the
+  /// pinned Start Journey button visible on 360×640 without scrolling.
+  static const double compactExtentTargetPx = 340;
 
   /// The height the sheet opens at so the "Start Journey" button is fully
   /// visible on both 360×640 and 412×915 phones. Destination previews reserve
-  /// another ~76dp for the Matatu/Walk/Car selector.
+  /// another ~40dp for the Matatu/Walk/Car selector.
   static const double initialExtentTargetPx = 380;
-  static const double modeSelectorExtentTargetPx = 456;
+  static const double modeSelectorExtentTargetPx = 400;
+
+  /// The smallest draggable fraction that still shows the metrics row and the
+  /// pinned footer. Expressed in dp so tall phones keep a useful map area.
+  static double compactExtentFor(Size size) {
+    if (size.height <= 0) return minExtent;
+    return (compactExtentTargetPx / size.height)
+        .clamp(minExtent, maxExtent)
+        .toDouble();
+  }
 
   static double initialExtentFor(
     Size size, {
@@ -91,9 +113,8 @@ class RoutePreviewScreen extends StatefulWidget {
     final targetPx = showTravelModeSelector
         ? modeSelectorExtentTargetPx
         : initialExtentTargetPx;
-    return (targetPx / size.height)
-        .clamp(minExtent, maxExtent)
-        .toDouble();
+    final compact = compactExtentFor(size);
+    return (targetPx / size.height).clamp(compact, maxExtent).toDouble();
   }
 
   @override
@@ -174,11 +195,11 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
     final showModeSelector = widget.mode == RoutePreviewMode.destination &&
         widget.onTravelModeChanged != null;
     if ((_currentExtent(
-              MediaQuery.sizeOf(context),
-              showModeSelector: showModeSelector,
-            ) -
-            extent)
-        .abs() <
+                  MediaQuery.sizeOf(context),
+                  showModeSelector: showModeSelector,
+                ) -
+                extent)
+            .abs() <
         0.005) {
       return;
     }
@@ -210,6 +231,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
       size,
       showTravelModeSelector: showModeSelector,
     );
+    final compactExtent = RoutePreviewScreen.compactExtentFor(size);
     final extent = _currentExtent(size, showModeSelector: showModeSelector);
     final label = stageMode
         ? (widget.stage?.name ?? widget.destinationLabel)
@@ -269,7 +291,7 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
           child: DraggableScrollableSheet(
             controller: _sheetController,
             initialChildSize: initialExtent,
-            minChildSize: RoutePreviewScreen.minExtent,
+            minChildSize: compactExtent,
             maxChildSize: RoutePreviewScreen.maxExtent,
             snap: false,
             builder: (context, scrollController) => RoutePreviewSheet(
@@ -288,6 +310,8 @@ class _RoutePreviewScreenState extends State<RoutePreviewScreen> {
               error: widget.error,
               scrollController: scrollController,
               onStartJourney: widget.onStartJourney,
+              canStartJourney: widget.canStartJourney,
+              startBlockedReason: widget.startBlockedReason,
               onRetry: widget.onRetry,
               onSelectAlternative: widget.onSelectOption,
               onSeeAllRoutes: widget.mode == RoutePreviewMode.destination &&

@@ -200,7 +200,7 @@ void main() {
   });
 
   group('HomeBottomNav', () {
-    testWidgets('has Home / History / Settings and a 3dp emerald underline',
+    testWidgets('has Home / Journeys / Saved and a 3dp emerald underline',
         (tester) async {
       int? selected;
       await tester.pumpWidget(_wrap(HomeBottomNav(
@@ -209,8 +209,10 @@ void main() {
       )));
 
       expect(find.text('Home'), findsOneWidget);
-      expect(find.text('History'), findsOneWidget);
-      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Journeys'), findsOneWidget);
+      expect(find.text('Saved'), findsOneWidget);
+      expect(find.text('History'), findsNothing);
+      expect(find.text('Settings'), findsNothing);
 
       final underline = find
           .descendant(
@@ -220,9 +222,9 @@ void main() {
           .first;
       expect(tester.getSize(underline).height, 3);
 
-      await tester.tap(find.text('History'));
+      await tester.tap(find.text('Journeys'));
       expect(selected, 1);
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.text('Saved'));
       expect(selected, 2);
     });
   });

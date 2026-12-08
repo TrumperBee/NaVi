@@ -12,6 +12,7 @@ import 'package:navi_app/screens/route_preview_screen.dart';
 import 'package:navi_app/services/stage_route_summary.dart';
 import 'package:navi_app/widgets/pre_trip_card.dart' show PreTripExtras;
 import 'package:navi_app/widgets/route_preview/route_preview_data.dart';
+import 'package:navi_app/widgets/route_preview/route_preview_theme.dart';
 
 const _origin = LatLng(-1.2800, 36.8100);
 const _boarding = LatLng(-1.2833, 36.8167);
@@ -89,6 +90,9 @@ PathOption _option({
   required int totalTime,
   required double totalFare,
   required String description,
+  int transferCount = 0,
+  List<Edge> edges = const [],
+  double totalDistance = 3200,
 }) {
   final makadara = _stage('makadara', 'Makadara Stage');
   final utawala = _stage('utawala', 'Utawala');
@@ -104,11 +108,11 @@ PathOption _option({
       makadara,
       utawala,
     ],
-    edges: const [],
-    totalDistance: 3200,
+    edges: edges,
+    totalDistance: totalDistance,
     totalTime: totalTime,
     totalFare: totalFare,
-    transferCount: 0,
+    transferCount: transferCount,
     routeNumbers: routeNumbers,
     description: description,
   );
@@ -192,10 +196,11 @@ void main() {
 
     // Chrome + sheet copy.
     expect(find.text('Route Details'), findsOneWidget);
-    expect(find.text('Route 34'), findsOneWidget);
+    expect(find.byKey(const Key('previewRouteBadge')), findsOneWidget);
+    expect(find.text('34'), findsOneWidget);
     expect(find.text('Makadara Stage → Utawala'), findsOneWidget);
     expect(find.text('via Jogoo Road'), findsOneWidget);
-    expect(find.text('(12 stops)'), findsOneWidget);
+    expect(find.text('12 stops'), findsWidgets);
     expect(find.text('Board at Makadara Stage'), findsOneWidget);
     expect(find.text('1 transfer'), findsNothing);
     expect(find.textContaining('Makadara'), findsWidgets);
@@ -255,6 +260,35 @@ void main() {
           findsOneWidget);
     }
 
+    // A clean 48 dp segmented control: the selected Matatu segment is emerald
+    // with white text and carries its own time · distance summary.
+    expect(
+      tester.getSize(find.byKey(const Key('travelModeSelector'))).height,
+      48,
+    );
+    final matatuChip = find.byKey(const Key('travelModeChip_matatu'));
+    final selectedSegment = tester.widget<AnimatedContainer>(
+      find.descendant(
+        of: matatuChip,
+        matching: find.byType(AnimatedContainer),
+      ),
+    );
+    expect(
+      (selectedSegment.decoration! as BoxDecoration).color,
+      RoutePreviewTheme.emerald,
+    );
+    final matatuLabel = tester.widget<Text>(
+      find.descendant(of: matatuChip, matching: find.text('Matatu')),
+    );
+    expect(matatuLabel.style!.color, Colors.white);
+    expect(
+      find.descendant(
+        of: matatuChip,
+        matching: find.textContaining(' · '),
+      ),
+      findsOneWidget,
+    );
+
     // The selector adds a row, but the primary action must still be on screen.
     final cta = find.byKey(const Key('startJourneyButton'));
     expect(cta, findsOneWidget);
@@ -305,6 +339,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('Approximate route'), findsOneWidget);
+    expect(find.byKey(const Key('approximateRouteNote')), findsOneWidget);
   });
 
   testWidgets('destination mode: alternative routes switch the preview',
@@ -349,11 +384,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Other Routes'), findsOneWidget);
     expect(find.text('See all →'), findsOneWidget);
-    expect(find.text('Route 58'), findsOneWidget);
+    expect(find.byKey(const ValueKey('alternativeBadge_58')), findsOneWidget);
     expect(find.text('≈ 36 min'), findsOneWidget);
     expect(find.text('KSh 70'), findsOneWidget);
 
-    await tester.tap(find.text('Route 58'));
+    await tester.tap(find.text('≈ 36 min'));
     await tester.pump();
     expect(identical(selected, alternative), isTrue);
   });
@@ -389,8 +424,9 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Driving'), findsWidgets);
-    expect(find.text('Drive to Utawala'), findsOneWidget);
+    expect(find.text('Car'), findsWidgets);
+    expect(find.text('Drive to Utawala'), findsWidgets);
+    expect(find.byKey(const Key('previewStatusLine')), findsNothing);
     expect(find.text('Other Routes'), findsNothing);
     expect(find.textContaining('KSh'), findsNothing);
   });
@@ -404,8 +440,7 @@ void main() {
     final stage = _stage('makadara', 'Makadara Stage');
     final journey = _walkJourney();
     final walkMinutes = (journey.walkDuration.inSeconds / 60).round();
-    final banner = 'About $walkMinutes min to reach this stage. '
-        'Matatus from here are listed below.';
+    final banner = 'About $walkMinutes min to reach this stage.';
     final option = _option(
       routeNumbers: const ['walk'],
       totalTime: 780,
@@ -435,7 +470,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
 
-    expect(find.text('Walking'), findsOneWidget);
+    expect(find.text('Walk'), findsWidgets);
     expect(find.text('Walk to Makadara Stage'), findsWidgets);
     expect(find.text(banner), findsOneWidget);
     // The full two-line banner must not overflow on a 360dp screen.
@@ -456,7 +491,7 @@ void main() {
     scrollState.position.jumpTo(scrollState.position.maxScrollExtent);
     await tester.pumpAndSettle();
     expect(find.text('Routes from this stage'), findsOneWidget);
-    expect(find.text('Route 58'), findsOneWidget);
+    expect(find.byKey(const ValueKey('stageRouteCard_58')), findsOneWidget);
     expect(find.text('→ Buruburu'), findsOneWidget);
     expect(find.text('Usually every 5-15 min (estimate)'), findsOneWidget);
     // One route lacks headway data, but the stage itself has data, so the
@@ -545,5 +580,316 @@ void main() {
 
     expect(NaviMarkerTheme.isDark, isTrue);
     expect(NaviMarkerTheme.chipBackground, const Color(0xFF2B3037));
+  });
+
+  testWidgets(
+      '360x640 light: header, four metrics and pinned CTA need no scrolling',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final option = _option(
+      routeNumbers: const ['34'],
+      totalTime: 1740,
+      totalFare: 60,
+      description: 'Makadara Stage → Utawala',
+    );
+
+    await tester.pumpWidget(_wrap(_screen(
+      mode: RoutePreviewMode.destination,
+      journey: _rideJourney(),
+      selectedPath: option,
+      pathOptions: [option],
+      routeOptions: _routeOptions(),
+      onTravelModeChanged: (_) {},
+    )));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+
+    // Header: yellow route badge, boarding → destination, one real status line.
+    expect(find.byKey(const Key('previewRouteBadge')), findsOneWidget);
+    expect(find.text('Board at Makadara Stage'), findsOneWidget);
+    expect(find.text('Makadara Stage → Utawala'), findsOneWidget);
+
+    // Four headline metrics: time, fare (Matatu only), transfers, walk.
+    for (final kind in [
+      'time',
+      'fare',
+      'transfers',
+      'walk',
+    ]) {
+      expect(find.byKey(Key('keyMetric_$kind')), findsOneWidget);
+    }
+    expect(find.text('Time'), findsOneWidget);
+    expect(find.text('Fare'), findsOneWidget);
+    expect(find.text('Transfers'), findsOneWidget);
+    final timeValue =
+        tester.widget<Text>(find.byKey(const Key('keyMetric_time')));
+    expect(timeValue.style!.fontSize, 24);
+    expect(timeValue.data, contains('min'));
+    final transferValue =
+        tester.widget<Text>(find.byKey(const Key('keyMetric_transfers')));
+    expect(transferValue.data, '0');
+    final walkValue =
+        tester.widget<Text>(find.byKey(const Key('keyMetric_walk')));
+    expect(walkValue.data, contains('m'));
+
+    // Metrics and the primary action are both inside the 640 dp viewport.
+    final timeRect = tester.getRect(find.byKey(const Key('keyMetric_time')));
+    expect(timeRect.top, greaterThanOrEqualTo(0));
+    expect(timeRect.bottom, lessThanOrEqualTo(640));
+    final walkRect = tester.getRect(find.byKey(const Key('keyMetric_walk')));
+    expect(walkRect.top, greaterThanOrEqualTo(0));
+    expect(walkRect.bottom, lessThanOrEqualTo(640));
+
+    final cta = find.byKey(const Key('startJourneyButton'));
+    final ctaRect = tester.getRect(cta);
+    expect(ctaRect.top, greaterThan(0));
+    expect(ctaRect.bottom, lessThanOrEqualTo(640));
+    expect(ctaRect.width, closeTo(320, 1));
+    // It is pinned in the footer, outside the scrolling list.
+    expect(find.byKey(const Key('routePreviewFooter')), findsOneWidget);
+    expect(
+      find.ancestor(of: cta, matching: find.byType(ListView)),
+      findsNothing,
+    );
+
+    // Scrolling the body never moves the Start Journey button.
+    final before = tester.getRect(cta);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -240));
+    await tester.pump();
+    expect(tester.getRect(cta), before);
+  });
+
+  testWidgets('sheet compacts to a height that still shows metrics and CTA',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final option = _option(
+      routeNumbers: const ['34'],
+      totalTime: 1740,
+      totalFare: 60,
+      description: 'Makadara Stage → Utawala',
+    );
+
+    await tester.pumpWidget(_wrap(_screen(
+      mode: RoutePreviewMode.destination,
+      journey: _rideJourney(),
+      selectedPath: option,
+      pathOptions: [option],
+      routeOptions: _routeOptions(),
+      onTravelModeChanged: (_) {},
+    )));
+    await tester.pump();
+
+    // Drag the sheet down to its compact resting height.
+    await tester.drag(
+      find.byType(Scrollable).first,
+      const Offset(0, 220),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(find.byKey(const Key('routePreviewSheet'))).height,
+      lessThanOrEqualTo(360),
+    );
+    final metric = find.byKey(const Key('keyMetric_time'));
+    expect(metric, findsOneWidget);
+    expect(tester.getRect(metric).bottom, lessThanOrEqualTo(640));
+    final cta = find.byKey(const Key('startJourneyButton'));
+    expect(cta, findsOneWidget);
+    expect(tester.getRect(cta).bottom, lessThanOrEqualTo(640));
+
+    // The sheet still expands again to reveal the rest of the journey.
+    await tester.drag(
+      find.byType(Scrollable).first,
+      const Offset(0, -260),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byKey(const Key('routePreviewSheet'))).height,
+      greaterThan(360),
+    );
+  });
+
+  testWidgets('journey overview expands the real intermediate stops',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final option = _option(
+      routeNumbers: const ['34'],
+      totalTime: 1740,
+      totalFare: 60,
+      description: 'Makadara Stage → Utawala',
+    );
+
+    await tester.pumpWidget(_wrap(_screen(
+      mode: RoutePreviewMode.destination,
+      journey: _rideJourney(),
+      selectedPath: option,
+      pathOptions: [option],
+      extras: const PreTripExtras(
+        headsigns: {1: 'Utawala'},
+        stopCounts: {1: 2},
+        stopNames: {
+          1: ['Jogoo Road', 'Donholm']
+        },
+      ),
+    )));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('journeyTimeline')), findsOneWidget);
+    expect(find.text('Walk to Makadara Stage'), findsWidgets);
+    expect(find.text('Board Route 34'), findsOneWidget);
+    expect(find.text('2 stops'), findsWidgets);
+
+    final toggle = find.byKey(const ValueKey('journeyStopsToggle_2'));
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Show stops'), findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(find.text('Hide stops'), findsOneWidget);
+    expect(find.text('Jogoo Road'), findsOneWidget);
+    expect(find.text('Donholm'), findsOneWidget);
+  });
+
+  test('sheet extents keep a map strip above the sheet and room for the CTA',
+      () {
+    const phone = Size(360, 640);
+    final compact = RoutePreviewScreen.compactExtentFor(phone);
+    final initial = RoutePreviewScreen.initialExtentFor(
+      phone,
+      showTravelModeSelector: true,
+    );
+    final expanded = RoutePreviewScreen.initialExtentFor(phone);
+
+    expect(compact * phone.height, greaterThanOrEqualTo(340));
+    expect(initial, greaterThanOrEqualTo(compact));
+    expect(expanded, lessThanOrEqualTo(RoutePreviewScreen.maxExtent));
+    // The open sheet never covers the whole map: at least ~100 dp stays above.
+    expect(initial * phone.height, lessThanOrEqualTo(phone.height - 120));
+  });
+
+  test('journey overview is ordered walk → board → stops → get off → walk', () {
+    final option = _option(
+      routeNumbers: const ['34'],
+      totalTime: 1740,
+      totalFare: 60,
+      description: 'Makadara Stage → Utawala',
+    );
+
+    final data = RoutePreviewData.fromJourney(
+      journey: _rideJourney(),
+      stages: [
+        _stage('makadara', 'Makadara Stage'),
+        _stage('utawala', 'Utawala'),
+      ],
+      destinationLabel: 'Utawala',
+      selectedPath: option,
+      extras: const PreTripExtras(
+        headsigns: {1: 'Utawala'},
+        stopCounts: {1: 12},
+        stopNames: {
+          1: ['Jogoo Road', 'Donholm']
+        },
+      ),
+    );
+
+    expect(
+      data.steps.map((step) => step.kind),
+      [
+        RoutePreviewStepKind.walk,
+        RoutePreviewStepKind.board,
+        RoutePreviewStepKind.stops,
+        RoutePreviewStepKind.alight,
+        RoutePreviewStepKind.walk,
+      ],
+    );
+    expect(data.steps.map((step) => step.title), [
+      'Walk to Makadara Stage',
+      'Board Route 34',
+      '12 stops',
+      'Get off at Utawala',
+      'Walk to Utawala',
+    ]);
+    expect(data.steps[1].detail, 'towards Utawala');
+    expect(data.steps[2].canExpand, isTrue);
+    expect(data.steps[2].stops, ['Jogoo Road', 'Donholm']);
+    expect(data.statusLine, 'Board at Makadara Stage');
+
+    // Fare is present only for a Matatu ride; transfers and walk always are.
+    expect(
+      data.keyMetrics.map((metric) => metric.kind),
+      [
+        RoutePreviewKeyMetricKind.time,
+        RoutePreviewKeyMetricKind.fare,
+        RoutePreviewKeyMetricKind.transfers,
+        RoutePreviewKeyMetricKind.walk,
+      ],
+    );
+    expect(data.transferCount, 0);
+    expect(data.walkDistanceMeters, greaterThan(0));
+  });
+
+  test('other route rows carry time, transfers and the real walk distance', () {
+    final makadara = _stage('makadara', 'Makadara Stage');
+    final utawala = _stage('utawala', 'Utawala');
+    final option = _option(
+      routeNumbers: const ['58'],
+      totalTime: 2160,
+      totalFare: 70,
+      description: 'Makadara Stage → Utawala via 58',
+      transferCount: 1,
+      totalDistance: 3250,
+      edges: [
+        Edge(
+          id: 'walk-to-makadara',
+          from: makadara,
+          to: makadara,
+          distance: 450,
+          routeNumbers: const ['walk'],
+          averageTime: 320,
+          baseFare: 0,
+          trafficLevel: 'low',
+          lastUpdated: DateTime(2026, 1, 1),
+        ),
+        Edge(
+          id: 'makadara-utawala',
+          from: makadara,
+          to: utawala,
+          distance: 2800,
+          routeNumbers: const ['58'],
+          averageTime: 1800,
+          baseFare: 70,
+          trafficLevel: 'medium',
+          lastUpdated: DateTime(2026, 1, 1),
+        ),
+      ],
+    );
+
+    final alternative = RoutePreviewAlternative.from(
+      option,
+      destinationLabel: 'Utawala',
+    );
+
+    expect(alternative.routeNumber, '58');
+    expect(alternative.routeLabel, 'Route 58');
+    expect(alternative.title, 'Makadara Stage → Utawala');
+    expect(alternative.timeLabel, '≈ 36 min');
+    expect(alternative.transfers, 1);
+    expect(alternative.walkingDistanceLabel, '450 m');
+    expect(alternative.fareLabel, 'KSh 70');
   });
 }

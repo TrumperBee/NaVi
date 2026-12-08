@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' show max, min;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'package:navi_app/models/transport_models.dart';
@@ -65,10 +66,17 @@ class StageRouteSummaries {
 
   static Future<List<dynamic>>? _decodedRoutes;
 
-  static Future<List<dynamic>> _routes() =>
-      _decodedRoutes ??= rootBundle
-          .loadString(routesAsset)
-          .then((raw) => jsonDecode(raw) as List<dynamic>);
+  /// Replaces the bundled routes for widget tests, so a sheet can be pumped
+  /// without waiting on the real asset read. Pass null to restore the asset.
+  @visibleForTesting
+  static void overrideRoutesForTesting(List<dynamic>? routes) {
+    _decodedRoutes =
+        routes == null ? null : Future<List<dynamic>>.value(routes);
+  }
+
+  static Future<List<dynamic>> _routes() => _decodedRoutes ??= rootBundle
+      .loadString(routesAsset)
+      .then((raw) => jsonDecode(raw) as List<dynamic>);
 
   /// Loads the GTFS-derived rows for [stage]; returns an empty list if the
   /// bundle cannot be read so the sheet can fall back to its legacy chips.
@@ -140,9 +148,8 @@ class StageRouteSummaries {
       }
       rows.add(StageRouteSummary(
         routeNumber: (route['route_number'] as String?) ?? '',
-        headsign: headsigns.isEmpty
-            ? _destinationMissingText
-            : headsigns.join(' / '),
+        headsign:
+            headsigns.isEmpty ? _destinationMissingText : headsigns.join(' / '),
         headwayText: headwayTextForRange(_chosenRange(route, at)),
       ));
     }
@@ -184,8 +191,7 @@ class StageRouteSummaries {
     final minutesOfDay = nairobi.hour * 60 + nairobi.minute;
     return (minutesOfDay >= _peakMorningStart &&
             minutesOfDay <= _peakMorningEnd) ||
-        (minutesOfDay >= _peakEveningStart &&
-            minutesOfDay <= _peakEveningEnd);
+        (minutesOfDay >= _peakEveningStart && minutesOfDay <= _peakEveningEnd);
   }
 
   /// `[low, high]` headway range → "Usually every 5-15 min (estimate)".
@@ -247,7 +253,8 @@ class StageRouteSummaries {
       for (final rawDirection in (route['directions'] as List? ?? const [])) {
         if (rawDirection is! Map) continue;
         final stages = rawDirection['ordered_stages'] as List? ?? const [];
-        if (stages.any((stage) => stage is String && resolved.contains(stage))) {
+        if (stages
+            .any((stage) => stage is String && resolved.contains(stage))) {
           directions.add(Map<String, dynamic>.from(rawDirection));
         }
       }
@@ -289,7 +296,8 @@ class StageRouteSummaries {
       if (number is! String) continue;
       for (final rawDirection in (raw['directions'] as List? ?? const [])) {
         if (rawDirection is! Map) continue;
-        for (final stage in (rawDirection['ordered_stages'] as List? ?? const [])) {
+        for (final stage
+            in (rawDirection['ordered_stages'] as List? ?? const [])) {
           if (stage is! String) continue;
           universe.add(stage);
           (routeNumbersByStage[stage] ??= <String>{}).add(number);

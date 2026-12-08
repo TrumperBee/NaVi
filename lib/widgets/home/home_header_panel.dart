@@ -7,9 +7,9 @@ import '../../services/settings_service.dart';
 
 /// The single floating white panel at the top of the Home screen.
 ///
-/// It holds, in order: the NaVi wordmark + signed-in avatar, the search field
-/// with a locate button, the "Quick Go" heading, and the four shortcut tiles
-/// (Home / Work / Campus / Saved).
+/// It holds, in order: the NaVi wordmark + the signed-in avatar (Profile) and
+/// the Settings gear, the search field with a locate button, the "Quick Go"
+/// heading, and the four shortcut tiles (Home / Work / Campus / Saved).
 ///
 /// The panel is presentation only — every value shown here is passed in from
 /// [HomeScreen], which owns the saved-place storage and the navigation flow.
@@ -34,6 +34,9 @@ class HomeHeaderPanel extends StatelessWidget {
 
   final String userInitial;
   final VoidCallback onAvatarTap;
+
+  /// Opens Settings. When null the gear is not rendered (older call sites).
+  final VoidCallback? onSettingsTap;
   final VoidCallback onSearchTap;
   final VoidCallback onLocateTap;
   final VoidCallback onSeeAllQuickGo;
@@ -47,6 +50,7 @@ class HomeHeaderPanel extends StatelessWidget {
     super.key,
     required this.userInitial,
     required this.onAvatarTap,
+    this.onSettingsTap,
     required this.onSearchTap,
     required this.onLocateTap,
     required this.onSeeAllQuickGo,
@@ -131,7 +135,20 @@ class HomeHeaderPanel extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
-        _AvatarButton(initial: userInitial, onTap: onAvatarTap),
+        if (onSettingsTap != null) ...[
+          _HeaderIconButton(
+            key: const Key('homeSettingsButton'),
+            icon: Icons.settings_outlined,
+            tooltip: 'Settings',
+            onTap: onSettingsTap!,
+          ),
+          const SizedBox(width: 2),
+        ],
+        _AvatarButton(
+          key: const Key('homeProfileButton'),
+          initial: userInitial,
+          onTap: onAvatarTap,
+        ),
       ],
     );
   }
@@ -324,7 +341,7 @@ class _AvatarButton extends StatelessWidget {
   final String initial;
   final VoidCallback onTap;
 
-  const _AvatarButton({required this.initial, required this.onTap});
+  const _AvatarButton({super.key, required this.initial, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -356,6 +373,57 @@ class _AvatarButton extends StatelessWidget {
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                   ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A 48dp tap target drawing a quiet 40dp circular icon button. Used for the
+/// Settings gear beside the profile avatar.
+class _HeaderIconButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _HeaderIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return SizedBox(
+      width: 48,
+      height: 48,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            customBorder: const CircleBorder(),
+            child: Center(
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: NaviColors.canvas(isDark),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: NaviColors.dividerC(isDark)),
+                ),
+                child: Icon(
+                  icon,
+                  size: 20,
+                  color: NaviColors.textPrimary(isDark),
                 ),
               ),
             ),

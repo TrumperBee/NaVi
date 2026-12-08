@@ -5,13 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:latlong2/latlong.dart';
 
-// Fix imports - use navi_app
 import 'package:navi_app/models/transport_models.dart';
 import 'package:navi_app/services/prediction_service.dart';
 import 'package:navi_app/services/database_service.dart';
 import 'package:navi_app/services/walk_estimate_service.dart';
 import 'package:navi_app/providers/app_state_provider.dart';
-import 'package:navi_app/utils/constants.dart';
+import 'package:navi_app/services/settings_service.dart';
 import 'package:navi_app/data/seed_data.dart';
 import 'package:navi_app/services/stage_route_summary.dart';
 import 'package:navi_app/utils/distance_formatter.dart';
@@ -19,6 +18,12 @@ import 'package:navi_app/design/navi_colors.dart';
 import 'package:navi_app/design/navi_typography.dart';
 import 'package:navi_app/widgets/route_badge.dart';
 
+/// The stage details sheet reached from the Home map.
+///
+/// White surface, rounded top, one header row, a compact walk estimate, the
+/// routes that serve the stage, and the two actions pinned at the bottom. All
+/// data comes from the stage itself, the GTFS bundle, the legacy route list or
+/// the live walk estimate; nothing is invented.
 class StageDetailsSheet extends StatefulWidget {
   final StageModel stage;
   final VoidCallback? onNavigate; // Callback for navigation
@@ -31,7 +36,7 @@ class StageDetailsSheet extends StatefulWidget {
   const StageDetailsSheet({
     super.key,
     required this.stage,
-    this.onNavigate, // Add this
+    this.onNavigate,
     this.userLocation,
   });
 
@@ -46,7 +51,6 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
   List<RouteModel> _routes = [];
   RouteModel? _selectedRoute;
   bool _isLoadingRoutes = true;
-  bool _isLoadingPrediction = false;
   Map<String, dynamic>? _predictionResult;
 
   // GTFS-derived rows (route badge + destination) and the stage-level
@@ -55,16 +59,14 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
   bool _isLoadingSummaries = true;
   String _frequencyText = StageRouteSummaries.noFrequencyText;
 
-  /// Route rows are capped until the user explicitly asks for the full list —
-  /// a stage can be served by 30+ GTFS routes and an unbounded wall of codes
-  /// reads as noise rather than information.
-  static const int _initialRouteRowCount = 6;
+  /// Route rows are capped until the user explicitly asks for the full list.
+  static const int _initialRouteRowCount = 5;
   bool _showAllRoutes = false;
 
   /// The route number of the row the user last tapped. Kept separately from
   /// [_selectedRoute] because GTFS summaries and the Firestore/seed route list
   /// do not always contain the same numbers — without this, tapping a GTFS-only
-  /// route did nothing at all.
+  /// route could not be highlighted.
   String? _selectedSummaryNumber;
 
   /// Walking estimate from the user's location to this stage.
@@ -106,6 +108,7 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
       _frequencyText = frequency;
       _isLoadingSummaries = false;
     });
+    _autoSelectRoute();
   }
 
   Future<void> _loadRoutes() async {
@@ -113,55 +116,70 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
       _isLoadingRoutes = true;
     });
 
+    late List<RouteModel> routes;
     try {
-      final routes = await _databaseService.getRoutesByStage(widget.stage.id);
-
-      setState(() {
-        _routes = routes;
-        _isLoadingRoutes = false;
-
-        // Select first route by default if available
-        if (_routes.isNotEmpty) {
-          _selectedRoute = _routes.first;
-          _selectedSummaryNumber = _routes.first.number;
-          _loadPrediction(_routes.first);
-        }
-      });
+      routes = await _databaseService.getRoutesByStage(widget.stage.id);
     } catch (e) {
-      print('Failed to load routes from Firestore: $e, using SeedData');
-      final fallbackRoutes = SeedData.getRoutesForStage(widget.stage.id);
-      setState(() {
-        _routes = fallbackRoutes;
-        _isLoadingRoutes = false;
-        if (_routes.isNotEmpty) {
-          _selectedRoute = _routes.first;
-          _selectedSummaryNumber = _routes.first.number;
-          _loadPrediction(_routes.first);
-        }
-      });
+      debugPrint('Failed to load routes from Firestore: $e, using SeedData');
+      routes = SeedData.getRoutesForStage(widget.stage.id);
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _routes = routes;
+      _isLoadingRoutes = false;
+    });
+
+    // Route details and the GTFS rows load independently. If a row was already
+    // picked while the route records were still loading, bind it now; otherwise
+    // auto-select whatever the sheet can describe.
+    final picked = _selectedSummaryNumber;
+    if (picked != null) {
+      _selectRouteByNumber(picked);
+    } else {
+      _autoSelectRoute();
+    }
+  }
+
+  /// True when the current selection was chosen automatically from the legacy
+  /// route list because the GTFS rows had not loaded yet.
+  bool _autoSelectedLegacy = false;
+
+  /// Picks the first route the sheet can actually show as a row.
+  ///
+  /// Prefers a GTFS row (the rows are the sheet's primary list), and only
+  /// falls back to the legacy route list when the bundle has nothing for this
+  /// stage. Called after either source finishes loading, so the order the two
+  /// async loads complete in does not matter.
+  void _autoSelectRoute() {
+    if (_selectedSummaryNumber != null) {
+      if (_autoSelectedLegacy && _routeSummaries.isNotEmpty) {
+        _autoSelectedLegacy = false;
+        _selectRouteByNumber(_routeSummaries.first.routeNumber);
+      }
+      return;
+    }
+    if (_routeSummaries.isNotEmpty) {
+      _selectRouteByNumber(_routeSummaries.first.routeNumber);
+    } else if (_routes.isNotEmpty) {
+      _autoSelectedLegacy = true;
+      _selectLegacyRoute(_routes.first);
     }
   }
 
   Future<void> _loadPrediction(RouteModel route) async {
-    setState(() {
-      _isLoadingPrediction = true;
-      _predictionResult = null;
-    });
-
     try {
       final prediction = await _predictionService.getPredictedWait(
         stageId: widget.stage.id,
         routeId: route.id,
       );
 
+      if (!mounted) return;
       setState(() {
         _predictionResult = prediction;
-        _isLoadingPrediction = false;
       });
-    } catch (e) {
-      setState(() {
-        _isLoadingPrediction = false;
-      });
+    } catch (_) {
+      // Prediction is optional: the sheet shows the GTFS frequency instead.
     }
   }
 
@@ -186,235 +204,364 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
     Provider.of<AppStateProvider>(context, listen: false).selectRoute(route);
   }
 
+  /// Legacy rows carry the route object, so highlight the tapped row before
+  /// handing selection to the existing provider path.
+  void _selectLegacyRoute(RouteModel route) {
+    setState(() => _selectedSummaryNumber = route.number);
+    _selectRoute(route);
+  }
+
   void _handleNavigate() {
     Navigator.pop(context); // Close bottom sheet
     if (widget.onNavigate != null) {
       widget.onNavigate!();
     } else {
-      print('Navigate pressed but no onNavigate callback provided');
+      debugPrint('Navigate pressed but no onNavigate callback provided');
     }
   }
 
-  Widget _buildHeader() {
-    final walk = _walkEstimate;
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppConstants.nairobiGreen,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.directions_bus,
-                  color: Colors.white,
-                  size: 24,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.stage.name,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      widget.stage.corridor,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.white.withValues(alpha: 0.8),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (walk != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.directions_walk,
-                      size: 16, color: Colors.white.withValues(alpha: 0.9)),
-                  const SizedBox(width: 4),
-                  Text(
-                    '${walk.prefix}${DistanceFormatter.format(walk.distanceMeters)} · ${walk.prefix}${max(1, (walk.duration.inSeconds / 60).round())} min walk',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.white.withValues(alpha: 0.9),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
+  Future<void> _toggleSaved() async {
+    await context.read<SettingsService>().toggleSavedStage(widget.stage);
   }
 
-  /// One tappable row per GTFS route serving this stage: the route number in
-  /// the yellow PSV badge, then the destination(s) its directions headsign
-  /// toward. When the GTFS bundle yields nothing for this stage (unknown or
-  /// unreadable), fall back to the legacy Firestore/seed chips.
-  Widget _buildRouteList() {
-    if (_isLoadingSummaries) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(16),
-          child: CircularProgressIndicator(),
-        ),
-      );
-    }
+  // ==================== HEADER ====================
 
-    if (_routeSummaries.isEmpty) {
-      if (_isLoadingRoutes || _routes.isNotEmpty) {
-        return _buildLegacyChips();
-      }
-      return const Padding(
-        padding: EdgeInsets.all(16),
-        child: Center(
-          child: Text('No routes available for this stage'),
-        ),
-      );
-    }
-
-    final visibleSummaries = _showAllRoutes
-        ? _routeSummaries
-        : _routeSummaries.take(_initialRouteRowCount).toList();
-
+  Widget _buildDragHandle(bool isDark) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildRouteListHeader(),
-          const SizedBox(height: 10),
-          for (final summary in visibleSummaries) _buildRouteRow(summary),
-          if (_routeSummaries.length > _initialRouteRowCount)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: () =>
-                    setState(() => _showAllRoutes = !_showAllRoutes),
-                child: Text(
-                  _showAllRoutes
-                      ? 'Show fewer routes'
-                      : 'Show all ${_routeSummaries.length} routes',
-                ),
-              ),
-            ),
-        ],
+      padding: const EdgeInsets.only(top: 8, bottom: 6),
+      child: Center(
+        child: Container(
+          key: const Key('stageDetailsDragHandle'),
+          width: 40,
+          height: 4,
+          decoration: BoxDecoration(
+            color: NaviColors.textSecondary(isDark).withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
       ),
     );
   }
 
-  /// Explains what the badge rows are before the user sees them, so a wall of
-  /// route codes reads as "matatus that pass here" instead of noise.
-  Widget _buildRouteListHeader() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final count = _routeSummaries.length;
-    return Column(
+  Widget _buildHeader(bool isDark, bool saved) {
+    final road = widget.stage.displayCorridor.trim().isNotEmpty
+        ? widget.stage.displayCorridor.trim()
+        : (widget.stage.area?.trim() ?? '');
+
+    return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          count == 1
-              ? '1 matatu route stops here'
-              : '$count matatu routes stop here',
-          style: NaviType.body.copyWith(
-            color: NaviColors.textPrimary(isDark),
-            fontWeight: FontWeight.w600,
+        Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            color: NaviColors.transitGreen,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Icon(
+            Icons.directions_bus,
+            color: Colors.white,
+            size: 24,
           ),
         ),
-        const SizedBox(height: 2),
-        Text(
-          'The code is the matatu number; the arrow is where it is heading. '
-          'Tap a route to select it.',
-          style: NaviType.caption.copyWith(
-            color: NaviColors.textSecondary(isDark),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.stage.name,
+                style: TextStyle(
+                  fontFamily: NaviType.uiFontFamily,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  height: 1.2,
+                  color: NaviColors.textPrimary(isDark),
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (road.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(
+                  road,
+                  style: TextStyle(
+                    fontFamily: NaviType.uiFontFamily,
+                    fontSize: 13,
+                    height: 1.25,
+                    color: NaviColors.textSecondary(isDark),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          key: const Key('saveStageButton'),
+          tooltip: saved ? 'Remove from Saved' : 'Save stage',
+          onPressed: _toggleSaved,
+          icon: Icon(
+            saved ? Icons.bookmark : Icons.bookmark_border,
+            color: saved
+                ? NaviColors.transitGreen
+                : NaviColors.textSecondary(isDark),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildRouteRow(StageRouteSummary summary) {
+  Widget _buildWalkInfo(bool isDark) {
+    final walk = _walkEstimate;
+    if (walk == null) return const SizedBox.shrink();
+    final minutes = max(1, (walk.duration.inSeconds / 60).round());
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        _QuietChip(
+          key: const Key('walkDistanceChip'),
+          icon: Icons.directions_walk,
+          text:
+              '${walk.prefix}${DistanceFormatter.format(walk.distanceMeters)}',
+          isDark: isDark,
+        ),
+        _QuietChip(
+          key: const Key('walkTimeChip'),
+          icon: Icons.schedule,
+          text: '${walk.prefix}$minutes min',
+          isDark: isDark,
+        ),
+      ],
+    );
+  }
+
+  // ==================== AVAILABLE ROUTES ====================
+
+  Widget _buildRouteList() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    if (_routeSummaries.isEmpty && _routes.isEmpty) {
+      if (_isLoadingSummaries || _isLoadingRoutes) {
+        return const Center(
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: CircularProgressIndicator(),
+          ),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text(
+          'No routes available for this stage',
+          style: NaviType.body.copyWith(
+            color: NaviColors.textSecondary(isDark),
+          ),
+        ),
+      );
+    }
+
+    if (_routeSummaries.isNotEmpty) {
+      final visible = _showAllRoutes
+          ? _routeSummaries
+          : _routeSummaries.take(_initialRouteRowCount).toList();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionTitle('Available routes', isDark),
+          const SizedBox(height: 10),
+          for (final summary in visible) _buildRouteRow(summary, isDark),
+          if (_routeSummaries.length > _initialRouteRowCount)
+            _buildShowAllButton(_routeSummaries.length),
+        ],
+      );
+    }
+
+    // GTFS has no rows for this stage: keep the legacy Firestore/seed routes
+    // in the same row shape so the sheet still explains what stops here.
+    final visibleLegacy =
+        _showAllRoutes ? _routes : _routes.take(_initialRouteRowCount).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionTitle('Available routes', isDark),
+        const SizedBox(height: 10),
+        for (final route in visibleLegacy) _buildLegacyRouteRow(route, isDark),
+        if (_routes.length > _initialRouteRowCount)
+          _buildShowAllButton(_routes.length),
+      ],
+    );
+  }
+
+  Widget _buildShowAllButton(int total) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: TextButton(
+        key: const Key('showAllRoutesButton'),
+        onPressed: () => setState(() => _showAllRoutes = !_showAllRoutes),
+        style: TextButton.styleFrom(
+          foregroundColor: NaviColors.transitGreen,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          minimumSize: const Size(0, 36),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        child: Text(
+          _showAllRoutes ? 'Show fewer routes' : 'Show all $total routes',
+          style: const TextStyle(
+            fontFamily: NaviType.uiFontFamily,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionTitle(String text, bool isDark) {
+    return Text(
+      text,
+      style: TextStyle(
+        fontFamily: NaviType.uiFontFamily,
+        fontSize: 15,
+        fontWeight: FontWeight.w600,
+        color: NaviColors.textPrimary(isDark),
+      ),
+    );
+  }
+
+  Widget _buildRouteRow(StageRouteSummary summary, bool isDark) {
     final isSelected = _selectedSummaryNumber == summary.routeNumber ||
         _selectedRoute?.number == summary.routeNumber;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
         color: isSelected
-            ? AppConstants.nairobiGreen.withValues(alpha: 0.08)
+            ? NaviColors.transitGreen.withValues(alpha: isDark ? 0.18 : 0.08)
             : NaviColors.surface(isDark),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isSelected
-              ? AppConstants.nairobiGreen
-              : NaviColors.dividerC(isDark),
+        child: InkWell(
+          key: ValueKey('routeRow_${summary.routeNumber}'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => _selectRouteByNumber(summary.routeNumber),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isSelected
+                    ? NaviColors.transitGreen
+                    : NaviColors.dividerC(isDark),
+              ),
+            ),
+            child: Row(
+              children: [
+                RouteBadge(routeNumber: summary.routeNumber),
+                const SizedBox(width: 10),
+                Icon(
+                  Icons.arrow_forward,
+                  size: 16,
+                  color: NaviColors.textSecondary(isDark),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    summary.headsign,
+                    style: TextStyle(
+                      fontFamily: NaviType.uiFontFamily,
+                      fontSize: 14,
+                      color: NaviColors.textPrimary(isDark),
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (isSelected)
+                  const Icon(
+                    Icons.check_circle,
+                    size: 20,
+                    color: NaviColors.transitGreen,
+                  )
+                else
+                  Icon(
+                    Icons.chevron_right,
+                    size: 18,
+                    color: NaviColors.textSecondary(isDark),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
-      child: InkWell(
+    );
+  }
+
+  Widget _buildLegacyRouteRow(RouteModel route, bool isDark) {
+    final isSelected = _selectedRoute?.id == route.id ||
+        _selectedSummaryNumber == route.number;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: isSelected
+            ? NaviColors.transitGreen.withValues(alpha: isDark ? 0.18 : 0.08)
+            : NaviColors.surface(isDark),
         borderRadius: BorderRadius.circular(12),
-        onTap: () => _selectRouteByNumber(summary.routeNumber),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: [
-              RouteBadge(routeNumber: summary.routeNumber),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  '→ ${summary.headsign}',
-                  style: NaviType.body.copyWith(
-                    color: NaviColors.textPrimary(isDark),
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+        child: InkWell(
+          key: ValueKey('routeRow_${route.number}'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => _selectLegacyRoute(route),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isSelected
+                    ? NaviColors.transitGreen
+                    : NaviColors.dividerC(isDark),
+              ),
+            ),
+            child: Row(
+              children: [
+                RouteBadge(routeNumber: route.number),
+                const SizedBox(width: 10),
+                Icon(
+                  Icons.arrow_forward,
+                  size: 16,
+                  color: NaviColors.textSecondary(isDark),
                 ),
-              ),
-              Icon(
-                Icons.chevron_right,
-                size: 18,
-                color: NaviColors.textSecondary(isDark),
-              ),
-            ],
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    route.name,
+                    style: TextStyle(
+                      fontFamily: NaviType.uiFontFamily,
+                      fontSize: 14,
+                      color: NaviColors.textPrimary(isDark),
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (isSelected)
+                  const Icon(
+                    Icons.check_circle,
+                    size: 20,
+                    color: NaviColors.transitGreen,
+                  )
+                else
+                  Icon(
+                    Icons.chevron_right,
+                    size: 18,
+                    color: NaviColors.textSecondary(isDark),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -432,105 +579,54 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
 
     // The GTFS bundle knows this route but the legacy Firestore/seed list does
     // not. Still acknowledge the tap: highlight the row and clear the detail
-    // card so the sheet never looks unresponsive.
-    StageRouteSummary? summary;
-    for (final s in _routeSummaries) {
-      if (s.routeNumber == number) {
-        summary = s;
-        break;
-      }
-    }
+    // block so the sheet never looks unresponsive.
     setState(() {
       _selectedSummaryNumber = number;
       _selectedRoute = null;
       _predictionResult = null;
-      _isLoadingPrediction = false;
     });
-    if (summary != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Route ${summary.routeNumber} heads to ${summary.headsign}.',
-          ),
-          duration: const Duration(seconds: 2),
-        ),
-      );
-    }
   }
 
-  Widget _buildLegacyChips() {
-    if (_isLoadingRoutes) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(16),
-          child: CircularProgressIndicator(),
-        ),
-      );
-    }
+  // ==================== FREQUENCY + SELECTED ROUTE ====================
 
-    if (_routes.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(16),
-        child: Center(
-          child: Text('No routes available for this stage'),
-        ),
-      );
-    }
-
-    return Container(
-      height: 50,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        itemCount: _routes.length,
-        itemBuilder: (context, index) {
-          final route = _routes[index];
-          final isSelected = _selectedRoute?.id == route.id;
-
-          return Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: FilterChip(
-              label: Text(
-                route.number,
-                style: TextStyle(
-                  color: isSelected
-                      ? Colors.white
-                      : NaviColors.textPrimary(
-                          Theme.of(context).brightness == Brightness.dark),
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                ),
-              ),
-              selected: isSelected,
-              onSelected: (_) => _selectRoute(route),
-              backgroundColor: Theme.of(context).brightness == Brightness.dark
-                  ? NaviColors.dividerDark
-                  : Colors.grey[100],
-              selectedColor: AppConstants.nairobiGreen,
-              checkmarkColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
+  /// The frequency line, or nothing at all. Only real GTFS headway data (or a
+  /// real rider-report range) is shown; the old "Frequency not recorded"
+  /// placeholder is no longer rendered.
+  Widget _buildFrequencyLine(bool isDark) {
+    final text = _frequencyLineText();
+    if (text == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Row(
+        children: [
+          Icon(
+            Icons.schedule,
+            size: 16,
+            color: NaviColors.textSecondary(isDark),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              key: const Key('frequencyLine'),
+              style: TextStyle(
+                fontFamily: NaviType.uiFontFamily,
+                fontSize: 12,
+                color: NaviColors.textSecondary(isDark),
               ),
             ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildWaitTimeCard() {
-    if (_isLoadingPrediction || _isLoadingSummaries) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(20),
-          child: CircularProgressIndicator(),
-        ),
-      );
+  String? _frequencyLineText() {
+    if (_frequencyText.isNotEmpty &&
+        _frequencyText != StageRouteSummaries.noFrequencyText) {
+      return _frequencyText;
     }
 
-    // Plain commuter language, never statistics. If the prediction is only a
-    // synthetic default (no real reports yet), show the GTFS headway
-    // frequency instead — or the honest "not recorded" note when the bundle
-    // has no headway data for this stage's time band.
     final prediction = _predictionResult;
     final hasRealReports =
         prediction != null && ((prediction['reportCount'] as int?) ?? 0) > 0;
@@ -539,217 +635,162 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
         rawData is Map ? (rawData['lower'] as num?)?.toDouble() : null;
     final upper =
         rawData is Map ? (rawData['upper'] as num?)?.toDouble() : null;
+    if (!hasRealReports || lower == null || upper == null) return null;
 
-    final String message;
-    if (hasRealReports && lower != null && upper != null) {
-      message = 'Matatus arrive every ${lower.round()}–${upper.round()} min';
-    } else {
-      message = _frequencyText;
-    }
-
-    return Container(
-      margin: const EdgeInsets.all(16),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color:
-            NaviColors.surface(Theme.of(context).brightness == Brightness.dark),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Theme.of(context).brightness == Brightness.dark
-                ? Colors.black.withValues(alpha: 0.4)
-                : Colors.grey.withValues(alpha: 0.1),
-            blurRadius: 10,
-            spreadRadius: 2,
-          ),
-        ],
-        border: Border.all(
-            color: NaviColors.dividerC(
-                Theme.of(context).brightness == Brightness.dark)),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.schedule,
-            size: 20,
-            color: AppConstants.nairobiGreen,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              message,
-              style: NaviType.body.copyWith(
-                color: NaviColors.textSecondary(
-                    Theme.of(context).brightness == Brightness.dark),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+    final low = lower.round();
+    final high = upper.round();
+    return low == high
+        ? 'Usually every $low min (estimate)'
+        : 'Usually every $low-$high min (estimate)';
   }
 
-  Widget _buildActionButtons() {
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        children: [
-          // Navigate button
-          Expanded(
-            child: ElevatedButton.icon(
-              onPressed: _handleNavigate, // Use the new handler
-              icon: const Icon(Icons.directions),
-              label: const Text('Navigate'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppConstants.nairobiGreen,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-
-          // Report Wait button
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed: _navigateToSubmit,
-              icon: const Icon(Icons.timer),
-              label: const Text('Report Wait'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppConstants.nairobiGreen,
-                side: const BorderSide(color: AppConstants.nairobiGreen),
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRouteInfo() {
-    if (_selectedRoute == null) return const SizedBox.shrink();
+  /// Compact block for the selected legacy route: name, operator and its
+  /// major stops. Hidden until a route is selected and whenever the selected
+  /// GTFS row has no matching route record.
+  Widget _buildSelectedRouteDetails(bool isDark) {
+    final route = _selectedRoute;
+    if (route == null) return const SizedBox.shrink();
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16),
-      padding: const EdgeInsets.all(16),
+      key: const Key('selectedRouteDetails'),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color:
-            NaviColors.surface(Theme.of(context).brightness == Brightness.dark),
+        color: NaviColors.canvas(isDark),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-            color: NaviColors.dividerC(
-                Theme.of(context).brightness == Brightness.dark)),
+        border: Border.all(color: NaviColors.dividerC(isDark)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: AppConstants.nairobiGreen.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  _selectedRoute!.number,
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: AppConstants.nairobiGreen,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _selectedRoute!.name,
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: NaviColors.textPrimary(
-                        Theme.of(context).brightness == Brightness.dark),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+          Text(
+            route.name,
+            style: TextStyle(
+              fontFamily: NaviType.uiFontFamily,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: NaviColors.textPrimary(isDark),
+            ),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
           ),
-          const SizedBox(height: 12),
-
-          // Sacco info
-          Row(
-            children: [
-              Icon(Icons.business,
-                  size: 14,
-                  color: NaviColors.textSecondary(
-                      Theme.of(context).brightness == Brightness.dark)),
-              const SizedBox(width: 4),
-              Text(
-                _selectedRoute!.sacco,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: NaviColors.textPrimary(
-                      Theme.of(context).brightness == Brightness.dark),
-                ),
-              ),
-            ],
-          ),
-
-          if (_selectedRoute!.description != null) ...[
-            const SizedBox(height: 8),
+          if (route.sacco.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
             Text(
-              _selectedRoute!.description!,
+              'Operator · ${route.sacco}',
               style: TextStyle(
-                fontSize: 13,
-                color: NaviColors.textSecondary(
-                    Theme.of(context).brightness == Brightness.dark),
+                fontFamily: NaviType.uiFontFamily,
+                fontSize: 12,
+                color: NaviColors.textSecondary(isDark),
               ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ],
+          if (route.majorStops.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Major stops',
+              style: TextStyle(
+                fontFamily: NaviType.uiFontFamily,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: NaviColors.textSecondary(isDark),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final stop in route.majorStops)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: NaviColors.surface(isDark),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: NaviColors.dividerC(isDark)),
+                    ),
+                    child: Text(
+                      stop,
+                      style: TextStyle(
+                        fontFamily: NaviType.uiFontFamily,
+                        fontSize: 11,
+                        color: NaviColors.textPrimary(isDark),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
-          const SizedBox(height: 12),
+  // ==================== ACTIONS ====================
 
-          // Major stops
-          Text(
-            'Major Stops:',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: NaviColors.textSecondary(
-                  Theme.of(context).brightness == Brightness.dark),
+  Widget _buildActionButtons(bool isDark) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return Container(
+      decoration: BoxDecoration(
+        color: NaviColors.surface(isDark),
+        border: Border(top: BorderSide(color: NaviColors.dividerC(isDark))),
+      ),
+      padding: EdgeInsets.fromLTRB(16, 10, 16, 10 + bottomInset),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: FilledButton.icon(
+              key: const Key('stageNavigateButton'),
+              onPressed: _handleNavigate,
+              icon: const Icon(Icons.directions, size: 20),
+              label: const Text(
+                'Navigate',
+                style: TextStyle(
+                  fontFamily: NaviType.uiFontFamily,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor: NaviColors.transitGreen,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
             ),
           ),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            children: _selectedRoute!.majorStops.map((stop) {
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: NaviColors.surface(
-                      Theme.of(context).brightness == Brightness.dark),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: OutlinedButton.icon(
+              key: const Key('stageReportWaitButton'),
+              onPressed: _navigateToSubmit,
+              icon: const Icon(Icons.timer, size: 20),
+              label: const Text(
+                'Report Wait',
+                style: TextStyle(
+                  fontFamily: NaviType.uiFontFamily,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: NaviColors.textPrimary(isDark),
+                side: BorderSide(color: NaviColors.dividerC(isDark)),
+                shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                      color: NaviColors.dividerC(
-                          Theme.of(context).brightness == Brightness.dark)),
                 ),
-                child: Text(
-                  stop,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: NaviColors.textPrimary(
-                        Theme.of(context).brightness == Brightness.dark),
-                  ),
-                ),
-              );
-            }).toList(),
+              ),
+            ),
           ),
         ],
       ),
@@ -758,6 +799,10 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final saved =
+        context.watch<SettingsService>().isStageSaved(widget.stage.id);
+
     return DraggableScrollableSheet(
       initialChildSize: 0.7,
       minChildSize: 0.5,
@@ -765,34 +810,76 @@ class _StageDetailsSheetState extends State<StageDetailsSheet> {
       expand: false,
       builder: (context, scrollController) {
         return Container(
+          key: const Key('stageDetailsSheet'),
           decoration: BoxDecoration(
-            color: NaviColors.surface(
-                Theme.of(context).brightness == Brightness.dark),
-            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+            color: NaviColors.surface(isDark),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
           ),
           child: Column(
             children: [
-              _buildHeader(),
+              _buildDragHandle(isDark),
               Expanded(
                 child: ListView(
                   controller: scrollController,
-                  padding: EdgeInsets.zero,
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                   children: [
-                    const SizedBox(height: 16),
+                    _buildHeader(isDark, saved),
+                    const SizedBox(height: 12),
+                    _buildWalkInfo(isDark),
+                    const SizedBox(height: 18),
                     _buildRouteList(),
-                    _buildWaitTimeCard(),
-                    _buildRouteInfo(),
-                    _buildActionButtons(),
-
-                    // Extra padding at bottom
-                    const SizedBox(height: 20),
+                    _buildFrequencyLine(isDark),
+                    _buildSelectedRouteDetails(isDark),
+                    const SizedBox(height: 8),
                   ],
                 ),
               ),
+              _buildActionButtons(isDark),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+/// A quiet, rounded info chip for the walk estimate.
+class _QuietChip extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final bool isDark;
+
+  const _QuietChip({
+    super.key,
+    required this.icon,
+    required this.text,
+    required this.isDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: NaviColors.canvas(isDark),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: NaviColors.textSecondary(isDark)),
+          const SizedBox(width: 5),
+          Text(
+            text,
+            style: TextStyle(
+              fontFamily: NaviType.uiFontFamily,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: NaviColors.textSecondary(isDark),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

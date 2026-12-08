@@ -23,6 +23,10 @@ class HomeMapControls extends StatelessWidget {
   final VoidCallback onZoomOut;
   final VoidCallback onRecenter;
 
+  /// False while no GPS fix has arrived: the re-center control is drawn
+  /// disabled instead of silently doing nothing when tapped.
+  final bool canRecenter;
+
   const HomeMapControls({
     super.key,
     required this.satellite,
@@ -30,6 +34,7 @@ class HomeMapControls extends StatelessWidget {
     required this.onZoomIn,
     required this.onZoomOut,
     required this.onRecenter,
+    this.canRecenter = true,
   });
 
   @override
@@ -63,12 +68,16 @@ class HomeMapControls extends StatelessWidget {
         _CircleButton(
           size: recenterSize,
           surface: surface,
-          tooltip: 'Re-centre on my location',
-          onTap: onRecenter,
-          child: const Icon(
+          tooltip: canRecenter
+              ? 'Re-centre on my location'
+              : 'Waiting for your location…',
+          onTap: canRecenter ? onRecenter : null,
+          child: Icon(
             Icons.navigation,
             size: 22,
-            color: NaviColors.signalBlue,
+            color: canRecenter
+                ? NaviColors.signalBlue
+                : NaviColors.signalBlue.withValues(alpha: 0.4),
           ),
         ),
       ],
@@ -80,7 +89,7 @@ class _CircleButton extends StatelessWidget {
   final double size;
   final Color surface;
   final String tooltip;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final Widget child;
 
   const _CircleButton({

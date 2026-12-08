@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../../design/navi_colors.dart';
-import '../../design/navi_spacing.dart';
 import '../../design/navi_typography.dart';
 import '../../models/route_option.dart';
 import '../../models/transport_models.dart';
 import '../../models/travel_mode.dart';
 import '../../services/stage_route_summary.dart';
+import '../../widgets/route_badge.dart';
 import 'route_preview_data.dart';
 import 'route_preview_theme.dart';
 import 'travel_mode_selector.dart';
@@ -30,6 +30,13 @@ class RoutePreviewSheet extends StatelessWidget {
   final bool error;
   final ScrollController scrollController;
   final VoidCallback onStartJourney;
+
+  /// False when Start Journey would be a no-op (no GPS origin yet, or no
+  /// matatu path chosen). The button renders disabled and
+  /// [startBlockedReason] explains why.
+  final bool canStartJourney;
+  final String? startBlockedReason;
+
   final VoidCallback onRetry;
   final ValueChanged<PathOption> onSelectAlternative;
   final VoidCallback? onSeeAllRoutes;
@@ -49,6 +56,8 @@ class RoutePreviewSheet extends StatelessWidget {
     required this.error,
     required this.scrollController,
     required this.onStartJourney,
+    this.canStartJourney = true,
+    this.startBlockedReason,
     required this.onRetry,
     required this.onSelectAlternative,
     this.onSeeAllRoutes,
@@ -58,6 +67,7 @@ class RoutePreviewSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final ready = !loading && !error && data != null;
 
     return Material(
       key: const Key('routePreviewSheet'),
@@ -66,11 +76,12 @@ class RoutePreviewSheet extends StatelessWidget {
       shadowColor: Colors.black26,
       clipBehavior: Clip.antiAlias,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       child: Column(
         children: [
           Container(
+            key: const Key('routePreviewDragHandle'),
             height: 20,
             alignment: Alignment.center,
             child: Container(
@@ -86,12 +97,10 @@ class RoutePreviewSheet extends StatelessWidget {
             child: ListView(
               controller: scrollController,
               padding: EdgeInsets.fromLTRB(
-                NaviSpacing.xl,
-                NaviSpacing.xs,
-                NaviSpacing.xl,
-                // System gesture inset plus a full 24dp breath below the last
-                // card, so it cannot be clipped by the sheet's rounded border.
-                NaviSpacing.xxl + bottomInset,
+                20,
+                4,
+                20,
+                ready ? 16 : 24 + bottomInset,
               ),
               children: [
                 if (loading)
@@ -103,215 +112,243 @@ class RoutePreviewSheet extends StatelessWidget {
               ],
             ),
           ),
+          // Start Journey is pinned: it never scrolls away, and it always sits
+          // above the system gesture inset.
+          if (ready)
+            _SheetFooter(
+              isDark: isDark,
+              bottomInset: bottomInset,
+              onStartJourney: onStartJourney,
+              enabled: canStartJourney,
+              blockedReason: startBlockedReason,
+            ),
         ],
       ),
     );
   }
 
   Widget _ready(BuildContext context, bool isDark, RoutePreviewData data) {
-    final reduceMotion = MediaQuery.of(context).disableAnimations;
-    final bannerText = mode == RoutePreviewMode.stage
-        ? data.stageBannerText
-        : data.boardingText;
-
-    final metrics = <RoutePreviewMetric>[
-      if (data.firstWalk != null) data.firstWalk!,
-      if (data.ride != null) data.ride!,
-      if (data.lastWalk != null) data.lastWalk!,
-    ];
     final showModeSelector =
         mode == RoutePreviewMode.destination && onTravelModeChanged != null;
     final hasStageFrequency =
         stageRoutes.any((summary) => summary.headwayText.trim().isNotEmpty);
 
-    return AnimatedSwitcher(
-      duration:
-          reduceMotion ? Duration.zero : const Duration(milliseconds: 250),
-      child: Column(
-        key: ValueKey(
-            '${data.routeLabel}_${data.title}_${data.totalDuration.inSeconds}'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              _TintPill(
-                icon: mode == RoutePreviewMode.stage
-                    ? Icons.directions_walk
-                    : data.hasCar
-                        ? Icons.directions_car
-                        : data.hasRide
-                            ? Icons.directions_bus
-                            : Icons.directions_walk,
-                label: mode == RoutePreviewMode.stage
-                    ? 'Walking'
-                    : data.routeLabel ?? 'Route',
-              ),
-              const Spacer(),
-              _TintPill(
-                icon: Icons.schedule,
-                label: RoutePreviewData.formatDuration(data.totalDuration),
-              ),
-            ],
-          ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SheetHeader(data: data, isDark: isDark),
+        if (showModeSelector) ...[
           const SizedBox(height: 14),
-          Text(
-            data.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontFamily: NaviType.uiFontFamily,
-              fontSize: 20,
-              height: 1.25,
-              fontWeight: FontWeight.w700,
-              color: NaviColors.textPrimary(isDark),
-            ),
+          TravelModeSelector(
+            selected: selectedTravelMode,
+            options: routeOptions,
+            onChanged: onTravelModeChanged!,
           ),
-          if (data.subtitle != null) ...[
-            const SizedBox(height: 2),
-            Text(
-              data.subtitle!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: NaviType.uiFontFamily,
-                fontSize: 14,
-                color: NaviColors.textSecondary(isDark),
-              ),
-            ),
-          ],
-          if (showModeSelector) ...[
-            const SizedBox(height: 12),
-            TravelModeSelector(
-              selected: selectedTravelMode,
-              options: routeOptions,
-              onChanged: onTravelModeChanged!,
-            ),
-          ],
-          const SizedBox(height: 12),
-          _MetricsRow(metrics: metrics, isDark: isDark),
-          if (data.approximateRoute) ...[
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Icon(
-                  Icons.info_outline_rounded,
-                  size: 14,
-                  color: NaviColors.textSecondary(isDark),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Approximate route',
-                  style: TextStyle(
-                    fontFamily: NaviType.uiFontFamily,
-                    fontSize: 12,
-                    color: NaviColors.textSecondary(isDark),
+        ],
+        const SizedBox(height: 16),
+        _KeyMetricsRow(metrics: data.keyMetrics, isDark: isDark),
+        if (data.approximateRoute) ...[
+          const SizedBox(height: 10),
+          _ApproximateRouteNote(isDark: isDark),
+        ],
+        if (data.steps.isNotEmpty) ...[
+          const SizedBox(height: 22),
+          _SectionHeading(title: 'Journey overview', isDark: isDark),
+          const SizedBox(height: 10),
+          _JourneyTimeline(
+            key: const Key('journeyTimeline'),
+            steps: data.steps,
+            isDark: isDark,
+          ),
+        ],
+        if (mode == RoutePreviewMode.destination &&
+            alternatives.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          _SectionHeading(
+            title: 'Other Routes',
+            isDark: isDark,
+            trailing: onSeeAllRoutes == null
+                ? null
+                : InkWell(
+                    onTap: onSeeAllRoutes,
+                    borderRadius: BorderRadius.circular(6),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      child: Text(
+                        'See all →',
+                        style: TextStyle(
+                          fontFamily: NaviType.uiFontFamily,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: RoutePreviewTheme.emerald,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ],
+          ),
+          const SizedBox(height: 10),
+          for (var i = 0; i < alternatives.length; i++) ...[
+            if (i > 0) const SizedBox(height: 8),
+            _AlternativeCard(
+              key: ValueKey('alternativeRoute_$i'),
+              alternative: alternatives[i],
+              isDark: isDark,
+              onTap: onSelectAlternative,
             ),
           ],
-          if (data.transferCount > 0) ...[
-            const SizedBox(height: 8),
+        ],
+        if (mode == RoutePreviewMode.stage) ...[
+          const SizedBox(height: 24),
+          _SectionHeading(
+            title: 'Routes from this stage',
+            isDark: isDark,
+          ),
+          const SizedBox(height: 10),
+          if (stageRoutes.isEmpty)
             Text(
-              data.transferCount == 1
-                  ? '1 transfer'
-                  : '${data.transferCount} transfers',
+              'No routes recorded for this stage yet.',
               style: TextStyle(
                 fontFamily: NaviType.uiFontFamily,
                 fontSize: 13,
                 color: NaviColors.textSecondary(isDark),
               ),
-            ),
-          ],
-          if (bannerText != null) ...[
-            const SizedBox(height: 16),
-            _Banner(text: bannerText, isDark: isDark),
-          ],
-          const SizedBox(height: 16),
-          _StartButton(onPressed: onStartJourney),
-          if (mode == RoutePreviewMode.destination &&
-              alternatives.isNotEmpty) ...[
-            const SizedBox(height: 24),
-            _SectionHeading(
-              title: 'Other Routes',
-              isDark: isDark,
-              trailing: onSeeAllRoutes == null
-                  ? null
-                  : InkWell(
-                      onTap: onSeeAllRoutes,
-                      borderRadius: BorderRadius.circular(6),
-                      child: const Padding(
-                        padding:
-                            EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                        child: Text(
-                          'See all →',
-                          style: TextStyle(
-                            fontFamily: NaviType.uiFontFamily,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: RoutePreviewTheme.emerald,
-                          ),
-                        ),
-                      ),
-                    ),
-            ),
-            const SizedBox(height: 10),
-            for (var i = 0; i < alternatives.length; i++) ...[
-              if (i > 0) const SizedBox(height: 10),
-              _AlternativeCard(
-                alternative: alternatives[i],
-                isDark: isDark,
-                onTap: onSelectAlternative,
-              ),
-            ],
-          ],
-          if (mode == RoutePreviewMode.stage) ...[
-            const SizedBox(height: 24),
-            _SectionHeading(
-              title: 'Routes from this stage',
-              isDark: isDark,
-            ),
-            const SizedBox(height: 10),
-            if (stageRoutes.isEmpty)
+            )
+          else ...[
+            if (!hasStageFrequency) ...[
               Text(
-                'No routes recorded for this stage yet.',
+                StageRouteSummaries.noFrequencyText,
+                key: const Key('stageFrequencyMissing'),
                 style: TextStyle(
                   fontFamily: NaviType.uiFontFamily,
-                  fontSize: 13,
+                  fontSize: 12,
                   color: NaviColors.textSecondary(isDark),
                 ),
-              )
-            else ...[
-              if (!hasStageFrequency) ...[
+              ),
+              const SizedBox(height: 10),
+            ],
+            for (var i = 0; i < stageRoutes.length; i++) ...[
+              if (i > 0) const SizedBox(height: 10),
+              _StageRouteCard(summary: stageRoutes[i], isDark: isDark),
+            ],
+          ],
+        ],
+      ],
+    );
+  }
+}
+
+/// The yellow route badge (or a quiet walk / car chip), the real
+/// boarding-to-destination title, and a short status line when one exists.
+class _SheetHeader extends StatelessWidget {
+  final RoutePreviewData data;
+  final bool isDark;
+
+  const _SheetHeader({required this.data, required this.isDark});
+
+  @override
+  Widget build(BuildContext context) {
+    final routeNumber = data.primaryRouteNumber;
+    final showRouteBadge = data.hasRide && routeNumber != null;
+    final extraRoutes = data.routeNumbers.length - 1;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (showRouteBadge)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              RouteBadge(
+                key: const Key('previewRouteBadge'),
+                routeNumber: routeNumber,
+              ),
+              if (extraRoutes > 0) ...[
+                const SizedBox(width: 4),
                 Text(
-                  StageRouteSummaries.noFrequencyText,
-                  key: const Key('stageFrequencyMissing'),
+                  '+$extraRoutes',
+                  style: TextStyle(
+                    fontFamily: NaviType.uiFontFamily,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: NaviColors.textSecondary(isDark),
+                  ),
+                ),
+              ],
+            ],
+          )
+        else
+          _ModeBadge(
+            key: const Key('previewModeBadge'),
+            icon: data.hasCar ? Icons.directions_car : Icons.directions_walk,
+            label: data.hasCar ? 'Car' : 'Walk',
+            isDark: isDark,
+          ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                data.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: NaviType.uiFontFamily,
+                  fontSize: 18,
+                  height: 1.3,
+                  fontWeight: FontWeight.w700,
+                  color: NaviColors.textPrimary(isDark),
+                ),
+              ),
+              if (data.statusLine != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  data.statusLine!,
+                  key: const Key('previewStatusLine'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: NaviType.uiFontFamily,
+                    fontSize: 13,
+                    height: 1.35,
+                    color: NaviColors.textSecondary(isDark),
+                  ),
+                ),
+              ],
+              if (data.subtitle != null) ...[
+                const SizedBox(height: 1),
+                Text(
+                  data.subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontFamily: NaviType.uiFontFamily,
                     fontSize: 12,
                     color: NaviColors.textSecondary(isDark),
                   ),
                 ),
-                const SizedBox(height: 10),
-              ],
-              for (var i = 0; i < stageRoutes.length; i++) ...[
-                if (i > 0) const SizedBox(height: 10),
-                _StageRouteCard(summary: stageRoutes[i], isDark: isDark),
               ],
             ],
-          ],
-        ],
-      ),
+          ),
+        ),
+      ],
     );
   }
 }
 
-/// A route pill / time chip in the emerald 12% tint.
-class _TintPill extends StatelessWidget {
+/// A quiet outline chip for a walk or car preview (the Matatu header uses the
+/// PSV-yellow [RouteBadge] instead).
+class _ModeBadge extends StatelessWidget {
   final IconData icon;
   final String label;
+  final bool isDark;
 
-  const _TintPill({required this.icon, required this.label});
+  const _ModeBadge({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.isDark,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -325,13 +362,13 @@ class _TintPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon, size: 15, color: RoutePreviewTheme.emerald),
-          const SizedBox(width: 6),
+          const SizedBox(width: 5),
           Text(
             label,
             style: const TextStyle(
               fontFamily: NaviType.uiFontFamily,
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
               color: RoutePreviewTheme.emerald,
             ),
           ),
@@ -341,164 +378,318 @@ class _TintPill extends StatelessWidget {
   }
 }
 
-class _MetricsRow extends StatelessWidget {
-  final List<RoutePreviewMetric> metrics;
+/// Four headline numbers: time, fare (Matatu only), transfers, walk.
+class _KeyMetricsRow extends StatelessWidget {
+  final List<RoutePreviewKeyMetric> metrics;
   final bool isDark;
 
-  const _MetricsRow({required this.metrics, required this.isDark});
+  const _KeyMetricsRow({required this.metrics, required this.isDark});
 
   @override
   Widget build(BuildContext context) {
     if (metrics.isEmpty) return const SizedBox.shrink();
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var i = 0; i < metrics.length; i++) ...[
-          if (i > 0)
-            Container(
-              width: 1,
-              height: 40,
-              margin: const EdgeInsets.symmetric(horizontal: NaviSpacing.md),
-              color: NaviColors.dividerC(isDark),
-            ),
-          Expanded(child: _MetricColumn(metric: metrics[i], isDark: isDark)),
-        ],
-      ],
-    );
-  }
-}
-
-class _MetricColumn extends StatelessWidget {
-  final RoutePreviewMetric metric;
-  final bool isDark;
-
-  const _MetricColumn({required this.metric, required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          children: [
-            Icon(
-              switch (metric.kind) {
-                RoutePreviewMetricKind.walk => Icons.directions_walk,
-                RoutePreviewMetricKind.ride => Icons.directions_bus,
-                RoutePreviewMetricKind.drive => Icons.directions_car,
-              },
-              size: 16,
-              color: RoutePreviewTheme.emerald,
-            ),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                metric.time,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: NaviType.uiFontFamily,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  color: NaviColors.textPrimary(isDark),
-                ),
-              ),
-            ),
-          ],
-        ),
-        if (metric.detail != null)
-          Padding(
-            padding: const EdgeInsets.only(left: 20, top: 1),
-            child: Text(
-              metric.detail!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: NaviType.uiFontFamily,
-                fontSize: 12,
-                color: NaviColors.textSecondary(isDark),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _Banner extends StatelessWidget {
-  final String text;
-  final bool isDark;
-
-  const _Banner({required this.text, required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
     return Container(
-      constraints: const BoxConstraints(minHeight: 48),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(
-        color: RoutePreviewTheme.bannerTint(),
-        borderRadius: BorderRadius.circular(14),
+        border: Border(
+          top: BorderSide(color: NaviColors.dividerC(isDark)),
+          bottom: BorderSide(color: NaviColors.dividerC(isDark)),
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          const Icon(Icons.info_outline,
-              size: 18, color: RoutePreviewTheme.emerald),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              // The stage banner is a full sentence; two lines on a 360dp
-              // screen beat truncating the second half of it.
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: NaviType.uiFontFamily,
-                fontSize: 14,
-                height: 1.35,
-                fontWeight: FontWeight.w600,
-                color: NaviColors.textPrimary(isDark),
+          for (var i = 0; i < metrics.length; i++) ...[
+            if (i > 0)
+              Container(
+                width: 1,
+                height: 34,
+                margin: const EdgeInsets.symmetric(horizontal: 8),
+                color: NaviColors.dividerC(isDark),
               ),
+            Expanded(
+              child: _KeyMetricColumn(metric: metrics[i], isDark: isDark),
             ),
-          ),
+          ],
         ],
       ),
     );
   }
 }
 
-class _StartButton extends StatelessWidget {
-  final VoidCallback onPressed;
+class _KeyMetricColumn extends StatelessWidget {
+  final RoutePreviewKeyMetric metric;
+  final bool isDark;
 
-  const _StartButton({required this.onPressed});
+  const _KeyMetricColumn({required this.metric, required this.isDark});
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 52,
-      child: FilledButton.icon(
-        key: const Key('startJourneyButton'),
-        onPressed: onPressed,
-        icon: const Icon(Icons.play_arrow, color: Colors.white, size: 22),
-        label: const Text(
-          'Start Journey',
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            metric.value,
+            key: Key('keyMetric_${metric.kind.name}'),
+            maxLines: 1,
+            style: TextStyle(
+              fontFamily: NaviType.uiFontFamily,
+              fontSize: 24,
+              height: 1.1,
+              fontWeight: FontWeight.w800,
+              color: NaviColors.textPrimary(isDark),
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          metric.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontFamily: NaviType.uiFontFamily,
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: Colors.white,
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: NaviColors.textSecondary(isDark),
           ),
         ),
-        style: FilledButton.styleFrom(
-          backgroundColor: RoutePreviewTheme.emerald,
-          foregroundColor: Colors.white,
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+      ],
+    );
+  }
+}
+
+/// A small inline note, deliberately quieter than a warning banner.
+class _ApproximateRouteNote extends StatelessWidget {
+  final bool isDark;
+
+  const _ApproximateRouteNote({required this.isDark});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      key: const Key('approximateRouteNote'),
+      children: [
+        Icon(
+          Icons.info_outline_rounded,
+          size: 14,
+          color: NaviColors.textSecondary(isDark),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            'Approximate route',
+            style: TextStyle(
+              fontFamily: NaviType.uiFontFamily,
+              fontSize: 12,
+              color: NaviColors.textSecondary(isDark),
+            ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// The vertical journey overview: walk, board, N stops (expandable), get off,
+/// walk.
+class _JourneyTimeline extends StatefulWidget {
+  final List<RoutePreviewStep> steps;
+  final bool isDark;
+
+  const _JourneyTimeline({
+    super.key,
+    required this.steps,
+    required this.isDark,
+  });
+
+  @override
+  State<_JourneyTimeline> createState() => _JourneyTimelineState();
+}
+
+class _JourneyTimelineState extends State<_JourneyTimeline> {
+  final Set<int> _expanded = <int>{};
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        for (var i = 0; i < widget.steps.length; i++)
+          _stepRow(i, widget.steps[i], isLast: i == widget.steps.length - 1),
+      ],
+    );
+  }
+
+  Widget _stepRow(int index, RoutePreviewStep step, {required bool isLast}) {
+    final color = switch (step.kind) {
+      RoutePreviewStepKind.walk => NaviColors.routeBlue,
+      RoutePreviewStepKind.board => RoutePreviewTheme.emerald,
+      RoutePreviewStepKind.stops => NaviColors.textSecondary(widget.isDark),
+      RoutePreviewStepKind.alight => NaviColors.destinationPin,
+      RoutePreviewStepKind.drive => RoutePreviewTheme.emerald,
+    };
+    final icon = switch (step.kind) {
+      RoutePreviewStepKind.walk => Icons.directions_walk,
+      RoutePreviewStepKind.board => Icons.directions_bus,
+      RoutePreviewStepKind.stops => Icons.more_horiz,
+      RoutePreviewStepKind.alight => Icons.flag,
+      RoutePreviewStepKind.drive => Icons.directions_car,
+    };
+    final expanded = _expanded.contains(index);
+
+    return IntrinsicHeight(
+      key: ValueKey('journeyStep_$index'),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Column(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: color.withValues(alpha: 0.12),
+                ),
+                child: Icon(icon, size: 16, color: color),
+              ),
+              if (!isLast)
+                Expanded(
+                  child: Container(
+                    width: 2,
+                    color: NaviColors.dividerC(widget.isDark),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: isLast ? 0 : 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          step.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: NaviType.uiFontFamily,
+                            fontSize: 14,
+                            height: 1.3,
+                            fontWeight: FontWeight.w600,
+                            color: NaviColors.textPrimary(widget.isDark),
+                          ),
+                        ),
+                      ),
+                      if (step.trailing != null) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          step.trailing!,
+                          style: TextStyle(
+                            fontFamily: NaviType.uiFontFamily,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: NaviColors.textSecondary(widget.isDark),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (step.detail != null && !step.canExpand) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      step.detail!,
+                      style: TextStyle(
+                        fontFamily: NaviType.uiFontFamily,
+                        fontSize: 12,
+                        color: NaviColors.textSecondary(widget.isDark),
+                      ),
+                    ),
+                  ],
+                  if (step.canExpand) ...[
+                    const SizedBox(height: 4),
+                    InkWell(
+                      key: ValueKey('journeyStopsToggle_$index'),
+                      onTap: () {
+                        setState(() {
+                          if (expanded) {
+                            _expanded.remove(index);
+                          } else {
+                            _expanded.add(index);
+                          }
+                        });
+                      },
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              expanded ? 'Hide stops' : 'Show stops',
+                              style: const TextStyle(
+                                fontFamily: NaviType.uiFontFamily,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: RoutePreviewTheme.emerald,
+                              ),
+                            ),
+                            Icon(
+                              expanded ? Icons.expand_less : Icons.expand_more,
+                              size: 16,
+                              color: RoutePreviewTheme.emerald,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (expanded)
+                      Container(
+                        key: ValueKey('journeyStopsList_$index'),
+                        margin: const EdgeInsets.only(top: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: NaviColors.canvas(widget.isDark),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final stop in step.stops)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 2),
+                                child: Text(
+                                  stop,
+                                  style: TextStyle(
+                                    fontFamily: NaviType.uiFontFamily,
+                                    fontSize: 12,
+                                    color: NaviColors.textSecondary(
+                                      widget.isDark,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -525,7 +716,7 @@ class _SectionHeading extends StatelessWidget {
             style: TextStyle(
               fontFamily: NaviType.uiFontFamily,
               fontSize: 17,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w700,
               color: NaviColors.textPrimary(isDark),
             ),
           ),
@@ -536,12 +727,15 @@ class _SectionHeading extends StatelessWidget {
   }
 }
 
+/// A compact "Other Routes" row: route badge, total time, transfers and the
+/// walking part of that alternative.
 class _AlternativeCard extends StatelessWidget {
   final RoutePreviewAlternative alternative;
   final bool isDark;
   final ValueChanged<PathOption> onTap;
 
   const _AlternativeCard({
+    super.key,
     required this.alternative,
     required this.isDark,
     required this.onTap,
@@ -549,47 +743,43 @@ class _AlternativeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final transfers = alternative.transfers == 1
+        ? '1 transfer'
+        : '${alternative.transfers} transfers';
+    final walk = alternative.walkingDistanceLabel;
+    final subtitle = walk == null ? transfers : '$transfers · $walk walk';
+
     return Material(
       color: NaviColors.surface(isDark),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         side: BorderSide(color: NaviColors.dividerC(isDark)),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         onTap: () => onTap(alternative.option),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
           child: Row(
             children: [
+              if (alternative.routeNumber.isNotEmpty)
+                RouteBadge(
+                  key: ValueKey(
+                    'alternativeBadge_${alternative.routeNumber}',
+                  ),
+                  routeNumber: alternative.routeNumber,
+                )
+              else
+                _ModeBadge(
+                  icon: Icons.directions_walk,
+                  label: 'Walk',
+                  isDark: isDark,
+                ),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        _TintPill(
-                          icon: alternative.routeLabel == 'Walking'
-                              ? Icons.directions_walk
-                              : Icons.directions_bus,
-                          label: alternative.routeLabel,
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            alternative.timeLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: NaviType.uiFontFamily,
-                              fontSize: 12,
-                              color: NaviColors.textSecondary(isDark),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
                     Text(
                       alternative.title,
                       maxLines: 1,
@@ -600,6 +790,33 @@ class _AlternativeCard extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                         color: NaviColors.textPrimary(isDark),
                       ),
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Text(
+                          alternative.timeLabel,
+                          style: TextStyle(
+                            fontFamily: NaviType.uiFontFamily,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: NaviColors.textPrimary(isDark),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: NaviType.uiFontFamily,
+                              fontSize: 12,
+                              color: NaviColors.textSecondary(isDark),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -616,8 +833,11 @@ class _AlternativeCard extends StatelessWidget {
                   ),
                 ),
               ],
-              Icon(Icons.chevron_right,
-                  size: 20, color: NaviColors.textSecondary(isDark)),
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: NaviColors.textSecondary(isDark),
+              ),
             ],
           ),
         ),
@@ -650,10 +870,7 @@ class _StageRouteCard extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          _TintPill(
-            icon: Icons.directions_bus,
-            label: 'Route ${summary.routeNumber}',
-          ),
+          RouteBadge(routeNumber: summary.routeNumber),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -687,6 +904,92 @@ class _StageRouteCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The pinned bottom action: a full-width 52 dp emerald Start Journey button
+/// plus an optional reason when it is disabled.
+class _SheetFooter extends StatelessWidget {
+  final bool isDark;
+  final double bottomInset;
+  final VoidCallback onStartJourney;
+  final bool enabled;
+  final String? blockedReason;
+
+  const _SheetFooter({
+    required this.isDark,
+    required this.bottomInset,
+    required this.onStartJourney,
+    required this.enabled,
+    required this.blockedReason,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('routePreviewFooter'),
+      decoration: BoxDecoration(
+        color: NaviColors.surface(isDark),
+        border: Border(top: BorderSide(color: NaviColors.dividerC(isDark))),
+      ),
+      padding: EdgeInsets.fromLTRB(20, 10, 20, 12 + bottomInset),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _StartButton(onPressed: onStartJourney, enabled: enabled),
+          if (!enabled && blockedReason != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              blockedReason!,
+              key: const Key('startBlockedReason'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: NaviType.uiFontFamily,
+                fontSize: 12,
+                color: NaviColors.textSecondary(isDark),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StartButton extends StatelessWidget {
+  final VoidCallback onPressed;
+  final bool enabled;
+
+  const _StartButton({required this.onPressed, this.enabled = true});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 52,
+      width: double.infinity,
+      child: FilledButton.icon(
+        key: const Key('startJourneyButton'),
+        onPressed: enabled ? onPressed : null,
+        icon: const Icon(Icons.play_arrow, color: Colors.white, size: 22),
+        label: const Text(
+          'Start Journey',
+          style: TextStyle(
+            fontFamily: NaviType.uiFontFamily,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
+        ),
+        style: FilledButton.styleFrom(
+          backgroundColor: RoutePreviewTheme.emerald,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
       ),
     );
   }

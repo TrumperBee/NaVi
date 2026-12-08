@@ -30,6 +30,7 @@ class RoutePreviewTopBar extends StatelessWidget {
                   elevation: 4,
                   shape: const CircleBorder(),
                   child: InkWell(
+                    key: const Key('routePreviewBackButton'),
                     customBorder: const CircleBorder(),
                     onTap: onBack,
                     child: SizedBox(

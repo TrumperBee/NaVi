@@ -6,12 +6,22 @@ import 'package:http/testing.dart';
 import 'package:navi_app/services/geocoding_service.dart';
 import 'package:navi_app/viewmodels/search_viewmodel.dart';
 
+/// Waits for asynchronous search work instead of assuming a fixed delay is
+/// enough when the whole suite runs in parallel.
+Future<void> waitUntil(bool Function() condition) async {
+  for (var i = 0; i < 100; i++) {
+    if (condition()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   SearchViewModel buildViewModel(http.Client client, {int debounceMs = 1}) {
     return SearchViewModel(
-      geocodingService: GeocodingService(accessToken: 'test-token', client: client),
+      geocodingService:
+          GeocodingService(accessToken: 'test-token', client: client),
       debounceMs: debounceMs,
       cacheSize: 10,
     );
@@ -19,7 +29,8 @@ void main() {
 
   group('SearchViewModel.query', () {
     test('empty query clears results and error', () async {
-      final vm = buildViewModel(MockClient((_) async => http.Response('{}', 200)));
+      final vm =
+          buildViewModel(MockClient((_) async => http.Response('{}', 200)));
       vm.updateQuery('KICC');
       await Future<void>.delayed(const Duration(milliseconds: 50));
       vm.updateQuery('   ');
@@ -49,7 +60,9 @@ void main() {
       final vm = buildViewModel(client);
       vm.updateQuery('KICC');
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await waitUntil(
+        () => vm.results.any((r) => r.resolvedLabel.contains('Yaya')),
+      );
       expect(vm.isLoading, isFalse);
       expect(vm.results, isNotEmpty);
       expect(vm.error, isNull);
@@ -64,12 +77,12 @@ void main() {
     });
 
     test('empty Mapbox response yields friendly no-result error', () async {
-      final client =
-          MockClient((_) async => http.Response(json.encode({'features': []}), 200));
+      final client = MockClient(
+          (_) async => http.Response(json.encode({'features': []}), 200));
       final vm = buildViewModel(client);
       vm.updateQuery('definitely-not-a-kenyan-place-xyz');
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await waitUntil(() => vm.error != null);
       expect(vm.results, isEmpty);
       expect(vm.error, contains('No results found'));
       expect(vm.error, contains('definitely-not-a-kenyan-place-xyz'));
@@ -93,7 +106,8 @@ void main() {
       vm.dispose();
     });
 
-    test('network failure with no local match shows no-network error', () async {
+    test('network failure with no local match shows no-network error',
+        () async {
       final client = MockClient((_) async => throw Exception('offline'));
       final vm = buildViewModel(client);
       vm.updateQuery('xyzzy notreal stagename');
@@ -121,7 +135,7 @@ void main() {
       });
       final vm = buildViewModel(client);
       vm.updateQuery('Two Rivers');
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await waitUntil(() => requestCount >= 1 && !vm.isLoading);
       final firstCount = requestCount;
       expect(firstCount, greaterThanOrEqualTo(1));
 

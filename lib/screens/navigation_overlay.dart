@@ -178,100 +178,111 @@ class _NavigationOverlayState extends State<NavigationOverlay> {
       walkEstimates: _walkEstimates.isEmpty ? null : _walkEstimates,
     );
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = Size(constraints.maxWidth, constraints.maxHeight);
-        final bottomInset = MediaQuery.paddingOf(context).bottom;
-        final initial = NavigationOverlay.initialExtentFor(
-          size,
-          bottomInset: bottomInset,
-          hasFare: data.hasFare,
-          isApproximate: data.isApproximate,
-        );
-        final extent = (_extent ?? initial)
-            .clamp(NavigationOverlay.minExtent, NavigationOverlay.maxExtent)
-            .toDouble();
-        final expanded = _isExpanded(extent);
+    return PopScope(
+      // A live trip is never abandoned silently: system back asks the same
+      // End Journey question as the panel button.
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final confirmed = await confirmEndJourney(context);
+        if (confirmed && context.mounted) widget.onEndTrip();
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final size = Size(constraints.maxWidth, constraints.maxHeight);
+          final bottomInset = MediaQuery.paddingOf(context).bottom;
+          final initial = NavigationOverlay.initialExtentFor(
+            size,
+            bottomInset: bottomInset,
+            hasFare: data.hasFare,
+            isApproximate: data.isApproximate,
+          );
+          final extent = (_extent ?? initial)
+              .clamp(NavigationOverlay.minExtent, NavigationOverlay.maxExtent)
+              .toDouble();
+          final expanded = _isExpanded(extent);
 
-        // The rail must sit above the panel and below the banner. When the
-        // sheet is dragged far enough that both no longer fit on the map, the
-        // controls step aside rather than colliding with the instruction card.
-        final bannerBottom =
-            MediaQuery.paddingOf(context).top + 8 + ActiveNavTheme.bannerHeight;
+          // The rail must sit above the panel and below the banner. When the
+          // sheet is dragged far enough that both no longer fit on the map, the
+          // controls step aside rather than colliding with the instruction card.
+          final bannerBottom = MediaQuery.paddingOf(context).top +
+              8 +
+              ActiveNavTheme.bannerHeight;
 
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            // --- MAP: fills the screen; the panel overlaps its lower part.
-            Positioned.fill(child: widget.map),
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              // --- MAP: fills the screen; the panel overlaps its lower part.
+              Positioned.fill(child: widget.map),
 
-            // --- INSTRUCTION + PROXIMITY BANNERS.
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      NavInstructionBanner(content: data.banner),
-                      if (widget.proximityMessage != null) ...[
-                        const SizedBox(height: 8),
-                        NavProximityBanner(
-                          message: widget.proximityMessage!,
-                          onDismiss: widget.onDismissProximity,
-                        ),
+              // --- INSTRUCTION + PROXIMITY BANNERS.
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        NavInstructionBanner(content: data.banner),
+                        if (widget.proximityMessage != null) ...[
+                          const SizedBox(height: 8),
+                          NavProximityBanner(
+                            message: widget.proximityMessage!,
+                            onDismiss: widget.onDismissProximity,
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
 
-            // --- MAP CONTROLS: 16dp from the edge, above the panel.
-            if (size.height * (1 - extent) >=
-                bannerBottom + 16 + NavMapControls.railHeight)
-              Positioned(
-                right: 16,
-                bottom: size.height * extent + 16,
-                child: NavMapControls(
-                  voiceEnabled: widget.voiceGuidanceEnabled,
-                  onToggleVoice: () => widget
-                      .onToggleVoiceGuidance(!widget.voiceGuidanceEnabled),
-                  onZoomIn: widget.onZoomIn,
-                  onZoomOut: widget.onZoomOut,
-                  onResetBearing: widget.onResetBearing,
+              // --- MAP CONTROLS: 16dp from the edge, above the panel.
+              if (size.height * (1 - extent) >=
+                  bannerBottom + 16 + NavMapControls.railHeight)
+                Positioned(
+                  right: 16,
+                  bottom: size.height * extent + 16,
+                  child: NavMapControls(
+                    voiceEnabled: widget.voiceGuidanceEnabled,
+                    onToggleVoice: () => widget
+                        .onToggleVoiceGuidance(!widget.voiceGuidanceEnabled),
+                    onZoomIn: widget.onZoomIn,
+                    onZoomOut: widget.onZoomOut,
+                    onResetBearing: widget.onResetBearing,
+                  ),
+                ),
+
+              // --- BOTTOM PANEL.
+              NotificationListener<DraggableScrollableNotification>(
+                onNotification: (notification) {
+                  _handleExtent(notification.extent);
+                  return false;
+                },
+                child: DraggableScrollableSheet(
+                  controller: _sheet,
+                  initialChildSize: initial,
+                  minChildSize: NavigationOverlay.minExtent,
+                  maxChildSize: NavigationOverlay.maxExtent,
+                  snap: true,
+                  snapSizes: [initial, NavigationOverlay.maxExtent],
+                  builder: (context, scrollController) => ActiveNavPanel(
+                    data: data,
+                    scrollController: scrollController,
+                    expanded: expanded,
+                    onEndTrip: widget.onEndTrip,
+                  ),
                 ),
               ),
-
-            // --- BOTTOM PANEL.
-            NotificationListener<DraggableScrollableNotification>(
-              onNotification: (notification) {
-                _handleExtent(notification.extent);
-                return false;
-              },
-              child: DraggableScrollableSheet(
-                controller: _sheet,
-                initialChildSize: initial,
-                minChildSize: NavigationOverlay.minExtent,
-                maxChildSize: NavigationOverlay.maxExtent,
-                snap: true,
-                snapSizes: [initial, NavigationOverlay.maxExtent],
-                builder: (context, scrollController) => ActiveNavPanel(
-                  data: data,
-                  scrollController: scrollController,
-                  expanded: expanded,
-                  onEndTrip: widget.onEndTrip,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+            ],
+          );
+        },
+      ),
     );
   }
 }

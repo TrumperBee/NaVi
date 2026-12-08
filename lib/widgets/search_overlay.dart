@@ -24,6 +24,17 @@ class SearchOverlay extends StatefulWidget {
   /// Current user position, used to show "distance from you" per result.
   final LatLng? userPosition;
 
+  /// Common Nairobi destinations offered while the field is still empty.
+  /// Tapping one types it into the field, which runs the normal search.
+  static const List<String> popularSuggestions = [
+    'CBD',
+    'Westlands',
+    'Kibera',
+    'Embakasi',
+    'Gikomba',
+    'Kasarani',
+  ];
+
   const SearchOverlay({
     super.key,
     required this.isTransportMode,
@@ -70,11 +81,11 @@ class _SearchOverlayState extends State<SearchOverlay> {
         // down with a white screen. Sizing/positioning belongs to the caller.
         return Material(
           elevation: 6,
+          color: NaviColors.surface(isDark),
           borderRadius: BorderRadius.circular(16),
           clipBehavior: Clip.antiAlias,
           child: Container(
             decoration: BoxDecoration(
-              color: NaviColors.surface(isDark),
               borderRadius: BorderRadius.circular(16),
             ),
             child: Column(
@@ -83,8 +94,7 @@ class _SearchOverlayState extends State<SearchOverlay> {
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                   decoration: BoxDecoration(
                     border: Border(
-                        bottom: BorderSide(
-                            color: NaviColors.dividerC(isDark))),
+                        bottom: BorderSide(color: NaviColors.dividerC(isDark))),
                   ),
                   child: Column(
                     children: [
@@ -95,7 +105,8 @@ class _SearchOverlayState extends State<SearchOverlay> {
                               controller: _searchController,
                               autofocus: true,
                               decoration: InputDecoration(
-                                hintText: 'Search for a place, stage, or address...',
+                                hintText:
+                                    'Search for a place, stage, or address...',
                                 prefixIcon: const Icon(Icons.search),
                                 border: InputBorder.none,
                               ),
@@ -107,7 +118,8 @@ class _SearchOverlayState extends State<SearchOverlay> {
                           ),
                         ],
                       ),
-                      if (viewModel.searchSource != null && viewModel.searchSource!.isNotEmpty)
+                      if (viewModel.searchSource != null &&
+                          viewModel.searchSource!.isNotEmpty)
                         Align(
                           alignment: Alignment.centerLeft,
                           child: Padding(
@@ -118,7 +130,8 @@ class _SearchOverlayState extends State<SearchOverlay> {
                                   const SizedBox(
                                     width: 12,
                                     height: 12,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
                                   )
                                 else
                                   Icon(
@@ -147,36 +160,82 @@ class _SearchOverlayState extends State<SearchOverlay> {
                 Expanded(
                   child: viewModel.isLoading && viewModel.results.isEmpty
                       ? const Center(child: CircularProgressIndicator())
-                      : viewModel.results.isEmpty && _searchController.text.isNotEmpty
-                          ? _buildEmptyState(viewModel, isDark)
-                          : ListView.builder(
-                              itemCount: viewModel.results.length,
-                              itemBuilder: (context, index) {
-                                final result = viewModel.results[index];
-                                final distanceToUser = widget.userPosition == null
-                                    ? null
-                                    : DistanceCalculator.distanceMeters(
-                                        widget.userPosition!,
+                      : _searchController.text.isEmpty
+                          ? _buildSuggestions(isDark)
+                          : viewModel.results.isEmpty
+                              ? _buildEmptyState(viewModel, isDark)
+                              : ListView.builder(
+                                  itemCount: viewModel.results.length,
+                                  itemBuilder: (context, index) {
+                                    final result = viewModel.results[index];
+                                    final distanceToUser =
+                                        widget.userPosition == null
+                                            ? null
+                                            : DistanceCalculator.distanceMeters(
+                                                widget.userPosition!,
+                                                LatLng(result.lat, result.lng),
+                                              );
+                                    return _SearchResultTile(
+                                      result: result,
+                                      distanceToUserMeters: distanceToUser,
+                                      onSelect: (mode) =>
+                                          widget.onSelectDestination(
+                                        result.resolvedLabel,
                                         LatLng(result.lat, result.lng),
-                                      );
-                                return _SearchResultTile(
-                                  result: result,
-                                  distanceToUserMeters: distanceToUser,
-                                  onSelect: (mode) =>
-                                      widget.onSelectDestination(
-                                    result.resolvedLabel,
-                                    LatLng(result.lat, result.lng),
-                                    preferredMode: mode,
-                                  ),
-                                );
-                              },
-                            ),
+                                        preferredMode: mode,
+                                      ),
+                                    );
+                                  },
+                                ),
                 ),
               ],
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildSuggestions(bool isDark) {
+    return SingleChildScrollView(
+      key: const Key('searchSuggestions'),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Popular destinations',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: NaviColors.textSecondary(isDark),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final suggestion in SearchOverlay.popularSuggestions)
+                ActionChip(
+                  key: ValueKey('searchSuggestion_$suggestion'),
+                  label: Text(suggestion),
+                  avatar: Icon(
+                    Icons.place_outlined,
+                    size: 16,
+                    color: AppConstants.nairobiGreen,
+                  ),
+                  onPressed: () {
+                    _searchController.text = suggestion;
+                    _searchController.selection = TextSelection.collapsed(
+                      offset: suggestion.length,
+                    );
+                  },
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -303,22 +362,29 @@ class _SearchResultTile extends StatelessWidget {
               child: Wrap(
                 spacing: 4,
                 runSpacing: 2,
-                children: result.routeNumbers.map((r) => Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: (isExactMatch ? AppConstants.nairobiGreen : Colors.blue)
-                        .withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    r,
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: isExactMatch ? AppConstants.nairobiGreen : Colors.blue,
-                    ),
-                  ),
-                )).toList(),
+                children: result.routeNumbers
+                    .map((r) => Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: (isExactMatch
+                                    ? AppConstants.nairobiGreen
+                                    : Colors.blue)
+                                .withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            r,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: isExactMatch
+                                  ? AppConstants.nairobiGreen
+                                  : Colors.blue,
+                            ),
+                          ),
+                        ))
+                    .toList(),
               ),
             ),
           if (isNoTransit)
@@ -349,8 +415,7 @@ class _SearchResultTile extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          if (distanceToUserMeters != null &&
-              distanceToUserMeters!.isFinite)
+          if (distanceToUserMeters != null && distanceToUserMeters!.isFinite)
             Text(
               '${DistanceFormatter.format(distanceToUserMeters!)} away',
               style: TextStyle(

@@ -6,6 +6,11 @@ import '../models/transport_models.dart';
 import '../utils/constants.dart';
 import '../utils/distance_formatter.dart';
 
+/// The analytics dashboard reached from Settings.
+///
+/// Every number shown here comes from [TransportAnalytics]; when the account
+/// has no recorded trips (or Firestore cannot be read) the screen says so
+/// instead of substituting sample figures.
 class AnalyticsDashboard extends StatefulWidget {
   const AnalyticsDashboard({super.key});
 
@@ -15,26 +20,10 @@ class AnalyticsDashboard extends StatefulWidget {
 
 class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
   final FirestoreService _firestoreService = FirestoreService();
-  
+
   TransportAnalytics? _currentAnalytics;
   bool _isLoading = true;
-  
-  // Sample data for demonstration (in production, this comes from Firestore)
-  final List<double> _monthlySpending = [2450, 3100, 2890, 4200, 3800, 5100];
-  final List<String> _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
-  
-  final Map<String, double> _routeUsage = {
-    'Route 44': 35,
-    'Route 111': 28,
-    'Route 24': 22,
-    'Route 58': 15,
-  };
-  
-  final Map<String, double> _timeDistribution = {
-    'Walking': 25,
-    'Waiting': 30,
-    'Traveling': 45,
-  };
+  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -43,24 +32,33 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
   }
 
   Future<void> _loadAnalytics() async {
-    setState(() => _isLoading = true);
-    
+    setState(() {
+      _isLoading = true;
+      _loadFailed = false;
+    });
+
     try {
       final now = DateTime.now();
       final analytics = await _firestoreService.getUserAnalytics(now);
-      
+      if (!mounted) return;
       setState(() {
         _currentAnalytics = analytics;
         _isLoading = false;
       });
     } catch (e) {
-      print('Error loading analytics: $e');
-      setState(() => _isLoading = false);
+      debugPrint('Error loading analytics: $e');
+      if (!mounted) return;
+      setState(() {
+        _currentAnalytics = null;
+        _isLoading = false;
+        _loadFailed = true;
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final analytics = _currentAnalytics;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Your Transport Analytics'),
@@ -69,54 +67,69 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh analytics',
             onPressed: _loadAnalytics,
           ),
         ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Summary Cards
-                  _buildSummaryCards(),
-                  
-                  const SizedBox(height: 24),
-                  
-                  // Monthly Spending Chart
-                  _buildSectionHeader('Monthly Transport Spending'),
-                  const SizedBox(height: 16),
-                  _buildSpendingChart(),
-                  
-                  const SizedBox(height: 24),
-                  
-                  // Most Used Routes
-                  _buildSectionHeader('Most Used Routes'),
-                  const SizedBox(height: 16),
-                  _buildRoutesChart(),
-                  
-                  const SizedBox(height: 24),
-                  
-                  // Travel Time Distribution
-                  _buildSectionHeader('Travel Time Distribution'),
-                  const SizedBox(height: 16),
-                  _buildTimeDistributionChart(),
-                  
-                  const SizedBox(height: 24),
-                  
-                  // Detailed Stats
-                  _buildSectionHeader('Detailed Statistics'),
-                  const SizedBox(height: 16),
-                  _buildDetailedStats(),
-                ],
-              ),
-            ),
+          : analytics == null
+              ? _buildEmptyState()
+              : _buildDashboard(analytics),
     );
   }
 
-  Widget _buildSummaryCards() {
+  Widget _buildEmptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.insights_outlined,
+                size: 56, color: Colors.grey.shade500),
+            const SizedBox(height: 16),
+            Text(
+              _loadFailed
+                  ? 'Analytics are unavailable right now. Tap refresh to try again.'
+                  : 'No transport analytics yet. Complete a journey and your '
+                      'spending, routes and distance will appear here.',
+              key: const Key('analyticsEmptyState'),
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 15, color: Colors.grey.shade700),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDashboard(TransportAnalytics analytics) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildSummaryCards(analytics),
+          const SizedBox(height: 24),
+          _buildSectionHeader('Monthly Transport Spending'),
+          const SizedBox(height: 16),
+          _buildSpendingChart(analytics),
+          const SizedBox(height: 24),
+          _buildSectionHeader('Most Used Routes'),
+          const SizedBox(height: 16),
+          _buildRoutesChart(analytics),
+          const SizedBox(height: 24),
+          _buildSectionHeader('Detailed Statistics'),
+          const SizedBox(height: 16),
+          _buildDetailedStats(analytics),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSummaryCards(TransportAnalytics analytics) {
     return GridView.count(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -127,26 +140,25 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
       children: [
         _buildSummaryCard(
           'Total Spent',
-          'KSh ${_currentAnalytics?.totalSpent.toStringAsFixed(0) ?? '4,520'}',
+          'KSh ${analytics.totalSpent.toStringAsFixed(0)}',
           Icons.attach_money,
           Colors.green,
         ),
         _buildSummaryCard(
           'Avg Fare',
-          'KSh ${_currentAnalytics?.averageFare.toStringAsFixed(0) ?? '65'}',
+          'KSh ${analytics.averageFare.toStringAsFixed(0)}',
           Icons.trending_up,
           Colors.blue,
         ),
         _buildSummaryCard(
           'Total Trips',
-          _currentAnalytics?.totalTrips.toString() ?? '42',
+          analytics.totalTrips.toString(),
           Icons.directions_bus,
           Colors.orange,
         ),
         _buildSummaryCard(
-          'Total KM',
-          DistanceFormatter.format(
-              ((_currentAnalytics?.totalDistance ?? 156000) / 1)),
+          'Total Distance',
+          DistanceFormatter.format(analytics.totalDistance.toDouble()),
           Icons.map,
           Colors.purple,
         ),
@@ -154,7 +166,8 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
     );
   }
 
-  Widget _buildSummaryCard(String title, String value, IconData icon, Color color) {
+  Widget _buildSummaryCard(
+      String title, String value, IconData icon, Color color) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -203,7 +216,7 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
     );
   }
 
-  Widget _buildSpendingChart() {
+  Widget _buildChartCard({required Widget child}) {
     return Container(
       height: 200,
       padding: const EdgeInsets.all(16),
@@ -218,10 +231,38 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
           ),
         ],
       ),
+      child: child,
+    );
+  }
+
+  Widget _buildChartEmpty(String message) {
+    return Center(
+      child: Text(
+        message,
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 13, color: Colors.grey[600]),
+      ),
+    );
+  }
+
+  Widget _buildSpendingChart(TransportAnalytics analytics) {
+    final entries = analytics.dailySpending.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    if (entries.isEmpty) {
+      return _buildChartCard(
+        child: _buildChartEmpty('No spending recorded for this month.'),
+      );
+    }
+
+    final values = [for (final entry in entries) entry.value];
+    final labels = [for (final entry in entries) entry.key];
+    final maxY = values.reduce((a, b) => a > b ? a : b);
+
+    return _buildChartCard(
       child: BarChart(
         BarChartData(
           alignment: BarChartAlignment.spaceAround,
-          maxY: _monthlySpending.reduce((a, b) => a > b ? a : b) * 1.2,
+          maxY: maxY <= 0 ? 1 : maxY * 1.2,
           barTouchData: BarTouchData(
             enabled: true,
             touchTooltipData: BarTouchTooltipData(
@@ -240,10 +281,10 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
               sideTitles: SideTitles(
                 showTitles: true,
                 getTitlesWidget: (value, meta) {
-                  if (value.toInt() >= 0 && value.toInt() < _months.length) {
+                  if (value.toInt() >= 0 && value.toInt() < labels.length) {
                     return Text(
-                      _months[value.toInt()],
-                      style: const TextStyle(fontSize: 12),
+                      labels[value.toInt()],
+                      style: const TextStyle(fontSize: 10),
                     );
                   }
                   return const Text('');
@@ -261,14 +302,14 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
             ),
           ),
           borderData: FlBorderData(show: false),
-          barGroups: List.generate(_monthlySpending.length, (index) {
+          barGroups: List.generate(values.length, (index) {
             return BarChartGroupData(
               x: index,
               barRods: [
                 BarChartRodData(
-                  toY: _monthlySpending[index],
+                  toY: values[index],
                   color: AppConstants.nairobiGreen,
-                  width: 20,
+                  width: 18,
                   borderRadius: const BorderRadius.vertical(
                     top: Radius.circular(4),
                   ),
@@ -281,28 +322,24 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
     );
   }
 
-  Widget _buildRoutesChart() {
-    final routes = _routeUsage.keys.toList();
-    final values = _routeUsage.values.toList();
-    
-    return Container(
-      height: 200,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.grey.withValues(alpha: 0.1),
-            blurRadius: 8,
-            spreadRadius: 2,
-          ),
-        ],
-      ),
+  Widget _buildRoutesChart(TransportAnalytics analytics) {
+    final entries = analytics.routeFrequency.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    if (entries.isEmpty) {
+      return _buildChartCard(
+        child: _buildChartEmpty('No routes recorded for this month.'),
+      );
+    }
+
+    final labels = [for (final entry in entries) entry.key];
+    final values = [for (final entry in entries) entry.value.toDouble()];
+    final maxY = values.reduce((a, b) => a > b ? a : b);
+
+    return _buildChartCard(
       child: BarChart(
         BarChartData(
           alignment: BarChartAlignment.spaceAround,
-          maxY: values.reduce((a, b) => a > b ? a : b) * 1.2,
+          maxY: maxY <= 0 ? 1 : maxY * 1.2,
           barTouchData: BarTouchData(
             enabled: true,
             touchTooltipData: BarTouchTooltipData(
@@ -321,10 +358,10 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
               sideTitles: SideTitles(
                 showTitles: true,
                 getTitlesWidget: (value, meta) {
-                  if (value.toInt() >= 0 && value.toInt() < routes.length) {
+                  if (value.toInt() >= 0 && value.toInt() < labels.length) {
                     return Text(
-                      routes[value.toInt()],
-                      style: const TextStyle(fontSize: 12),
+                      labels[value.toInt()],
+                      style: const TextStyle(fontSize: 10),
                     );
                   }
                   return const Text('');
@@ -342,14 +379,14 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
             ),
           ),
           borderData: FlBorderData(show: false),
-          barGroups: List.generate(routes.length, (index) {
+          barGroups: List.generate(values.length, (index) {
             return BarChartGroupData(
               x: index,
               barRods: [
                 BarChartRodData(
                   toY: values[index],
                   color: Colors.blue,
-                  width: 20,
+                  width: 18,
                   borderRadius: const BorderRadius.vertical(
                     top: Radius.circular(4),
                   ),
@@ -362,54 +399,7 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
     );
   }
 
-  Widget _buildTimeDistributionChart() {
-    final sections = _timeDistribution.entries.map((entry) {
-      return PieChartSectionData(
-        value: entry.value,
-        title: '${entry.value}%',
-        color: entry.key == 'Walking' 
-            ? Colors.green 
-            : (entry.key == 'Waiting' ? Colors.orange : Colors.blue),
-        radius: 50,
-        titleStyle: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-          color: Colors.white,
-        ),
-      );
-    }).toList();
-
-    return Container(
-      height: 200,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.grey.withValues(alpha: 0.1),
-            blurRadius: 8,
-            spreadRadius: 2,
-          ),
-        ],
-      ),
-      child: PieChart(
-        PieChartData(
-          sections: sections,
-          centerSpaceRadius: 40,
-          sectionsSpace: 2,
-          pieTouchData: PieTouchData(
-            touchCallback: (FlTouchEvent event, pieTouchResponse) {
-              // Handle touches if needed
-            },
-            // Tooltips are handled automatically in newer versions
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDetailedStats() {
+  Widget _buildDetailedStats(TransportAnalytics analytics) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -425,16 +415,30 @@ class _AnalyticsDashboardState extends State<AnalyticsDashboard> {
       ),
       child: Column(
         children: [
-          _buildStatRow('Most Used Route', _currentAnalytics?.mostUsedRoute ?? 'Route 44'),
-          _buildStatRow('Average Distance/Trip',
-              DistanceFormatter.format(_currentAnalytics?.averageDistance ?? 3700)),
-          _buildStatRow('Peak Travel Hour', '7:30 - 8:30 AM'),
-          _buildStatRow('Favorite Sacco', 'Super Metro'),
-          _buildStatRow('Total Reports Submitted', _currentAnalytics?.totalTrips.toString() ?? '42'),
-          _buildStatRow('Data Last Updated', DateTime.now().toString().substring(0, 16)),
+          _buildStatRow(
+            'Most Used Route',
+            analytics.mostUsedRoute ?? 'Not recorded',
+          ),
+          _buildStatRow(
+            'Average Distance/Trip',
+            DistanceFormatter.format(analytics.averageDistance.toDouble()),
+          ),
+          _buildStatRow('Total Trips', analytics.totalTrips.toString()),
+          _buildStatRow(
+            'Total Spent',
+            'KSh ${analytics.totalSpent.toStringAsFixed(0)}',
+          ),
+          _buildStatRow('Data Last Updated', _formatNow()),
         ],
       ),
     );
+  }
+
+  String _formatNow() {
+    final now = DateTime.now();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${now.year}-${two(now.month)}-${two(now.day)} '
+        '${two(now.hour)}:${two(now.minute)}';
   }
 
   Widget _buildStatRow(String label, String value) {

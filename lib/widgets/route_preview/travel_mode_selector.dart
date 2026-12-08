@@ -10,9 +10,9 @@ import 'route_preview_theme.dart';
 
 /// The three post-destination-pick travel modes.
 ///
-/// Each chip reads its own [RouteOption], so the time and distance shown here
-/// are the exact values used by the preview sheet and the drawn journey. The
-/// selector never decides a fare: only the Matatu option can carry one.
+/// Each segment reads its own [RouteOption], so the time and distance shown
+/// here are the exact values used by the preview sheet and the drawn journey.
+/// The selector never decides a fare: only the Matatu option can carry one.
 class TravelModeSelector extends StatelessWidget {
   final TravelMode selected;
   final Map<TravelMode, RouteOption> options;
@@ -25,7 +25,8 @@ class TravelModeSelector extends StatelessWidget {
     required this.onChanged,
   });
 
-  static const double height = 64;
+  /// 48 dp segmented control, including its 1 dp border and inner padding.
+  static const double height = 48;
 
   @override
   Widget build(BuildContext context) {
@@ -39,13 +40,13 @@ class TravelModeSelector extends StatelessWidget {
         decoration: BoxDecoration(
           color: NaviColors.surface(isDark),
           border: Border.all(color: NaviColors.dividerC(isDark)),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
           children: [
             for (final mode in TravelMode.values)
               Expanded(
-                child: _ModeChip(
+                child: _ModeSegment(
                   mode: mode,
                   option: options[mode],
                   selected: mode == selected,
@@ -60,14 +61,14 @@ class TravelModeSelector extends StatelessWidget {
   }
 }
 
-class _ModeChip extends StatelessWidget {
+class _ModeSegment extends StatelessWidget {
   final TravelMode mode;
   final RouteOption? option;
   final bool selected;
   final bool isDark;
   final VoidCallback onTap;
 
-  const _ModeChip({
+  const _ModeSegment({
     required this.mode,
     required this.option,
     required this.selected,
@@ -81,6 +82,9 @@ class _ModeChip extends StatelessWidget {
         ? '—'
         : '${RoutePreviewData.formatDuration(option!.duration)} · '
             '${DistanceFormatter.format(option!.distanceMeters)}';
+    final foreground = selected ? Colors.white : NaviColors.textPrimary(isDark);
+    final secondary =
+        selected ? Colors.white70 : NaviColors.textSecondary(isDark);
 
     return Semantics(
       button: true,
@@ -89,29 +93,21 @@ class _ModeChip extends StatelessWidget {
       child: InkWell(
         key: Key('travelModeChip_${mode.storageName}'),
         onTap: onTap,
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(9),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           decoration: BoxDecoration(
-            color: selected
-                ? RoutePreviewTheme.emeraldTint()
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(11),
+            color: selected ? RoutePreviewTheme.emerald : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    _icon,
-                    size: 14,
-                    color: selected
-                        ? RoutePreviewTheme.emerald
-                        : NaviColors.textSecondary(isDark),
-                  ),
+                  Icon(_icon, size: 14, color: foreground),
                   const SizedBox(width: 3),
                   Flexible(
                     child: Text(
@@ -120,17 +116,15 @@ class _ModeChip extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontFamily: NaviType.uiFontFamily,
-                        fontSize: 12,
+                        fontSize: 11.5,
                         fontWeight: FontWeight.w700,
-                        color: selected
-                            ? RoutePreviewTheme.emerald
-                            : NaviColors.textPrimary(isDark),
+                        color: foreground,
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 1),
               Text(
                 summary,
                 maxLines: 1,
@@ -138,7 +132,8 @@ class _ModeChip extends StatelessWidget {
                 style: TextStyle(
                   fontFamily: NaviType.uiFontFamily,
                   fontSize: 10,
-                  color: NaviColors.textSecondary(isDark),
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: secondary,
                 ),
               ),
             ],

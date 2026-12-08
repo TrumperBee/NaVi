@@ -58,6 +58,12 @@ class ProfileScreen extends StatelessWidget {
     final user = FirebaseAuth.instance.currentUser;
     final settings = context.watch<SettingsService>();
 
+    // Never invent an identity: use the signed-in display name, then the
+    // email local part, then a neutral label.
+    final displayName = (user?.displayName?.trim().isNotEmpty ?? false)
+        ? user!.displayName!.trim()
+        : (user?.email?.split('@').first ?? 'NaVi User');
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Profile'),
@@ -91,7 +97,7 @@ class ProfileScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    user?.isAnonymous ?? true ? 'NaVi User' : 'Victor Ochieng',
+                    displayName,
                     style: const TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.bold,
@@ -99,23 +105,10 @@ class ProfileScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    user?.uid?.substring(0, 8) ?? 'Guest User',
+                    (user?.uid.length ?? 0) >= 8
+                        ? user!.uid.substring(0, 8)
+                        : 'Guest User',
                     style: TextStyle(color: Colors.grey[600], fontSize: 14),
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.blue.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Text(
-                      'Beta Tester',
-                      style: TextStyle(
-                        color: Colors.blue,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
                   ),
                 ],
               ),
@@ -130,8 +123,8 @@ class ProfileScreen extends StatelessWidget {
                   children: [
                     _buildStatItem('Trips', '${settings.completedJourneys}',
                         Icons.directions_bus),
-                    _buildStatItem('Reports', '${settings.reportsSubmitted}',
-                        Icons.timer),
+                    _buildStatItem(
+                        'Reports', '${settings.reportsSubmitted}', Icons.timer),
                     _buildStatItem('Stages', '${settings.distinctStages}',
                         Icons.location_on),
                   ],
@@ -146,12 +139,14 @@ class ProfileScreen extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    _buildStatItem('KM Travelled',
+                    _buildStatItem(
+                        'KM Travelled',
                         settings.totalKmTraveled.toStringAsFixed(1),
                         Icons.route),
-                    _buildStatItem('Trips Reported', '${settings.reportsSubmitted}',
-                        Icons.rate_review),
-                    _buildStatItem('Total Contributions',
+                    _buildStatItem('Trips Reported',
+                        '${settings.reportsSubmitted}', Icons.rate_review),
+                    _buildStatItem(
+                        'Total Contributions',
                         '${settings.totalContributions}',
                         Icons.volunteer_activism),
                   ],
@@ -170,7 +165,8 @@ class ProfileScreen extends StatelessWidget {
                         color: Colors.red.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Icon(Icons.report_problem, color: Colors.red),
+                      child:
+                          const Icon(Icons.report_problem, color: Colors.red),
                     ),
                     title: const Text('Report Route Issue'),
                     subtitle: const Text('Incorrect route information'),
@@ -188,7 +184,8 @@ class ProfileScreen extends StatelessWidget {
                         color: Colors.orange.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Icon(Icons.attach_money, color: Colors.orange),
+                      child:
+                          const Icon(Icons.attach_money, color: Colors.orange),
                     ),
                     title: const Text('Report Fare Issue'),
                     subtitle: const Text('Incorrect fare information'),
@@ -206,10 +203,11 @@ class ProfileScreen extends StatelessWidget {
                         color: Colors.green.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Icon(Icons.add_location, color: Colors.green),
+                      child:
+                          const Icon(Icons.add_location, color: Colors.green),
                     ),
-                    title: const Text('Suggest New Stage'),
-                    subtitle: const Text('Help us expand our coverage'),
+                    title: const Text('Suggest a stage on WhatsApp'),
+                    subtitle: const Text('Opens a chat with the NaVi team'),
                     trailing: const Icon(Icons.arrow_forward_ios, size: 14),
                     onTap: () => _sendSupportMessage(
                       context,
@@ -232,7 +230,8 @@ class ProfileScreen extends StatelessWidget {
                         SizedBox(width: 12),
                         Text(
                           'Victor Ochieng',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                       ],
                     ),
@@ -272,7 +271,8 @@ class ProfileScreen extends StatelessWidget {
                     await FirebaseAuth.instance.signOut();
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Signed out successfully')),
+                        const SnackBar(
+                            content: Text('Signed out successfully')),
                       );
                       Navigator.pushReplacementNamed(context, '/');
                     }

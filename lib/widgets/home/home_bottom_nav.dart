@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../design/navi_colors.dart';
 import '../../design/navi_typography.dart';
 
-/// The Home screen's own bottom navigation bar: Home / History / Settings.
+/// The Home screen's own bottom navigation bar: Home / Journeys / Saved.
 ///
 /// It exists only on this screen (the active-navigation and pre-trip screens
 /// keep their own bottom content). Only the selected tab's emerald colour is
@@ -26,11 +26,15 @@ class HomeBottomNav extends StatelessWidget {
 
   static const List<_Tab> _tabs = [
     _Tab(icon: Icons.home_outlined, activeIcon: Icons.home, label: 'Home'),
-    _Tab(icon: Icons.history, activeIcon: Icons.history, label: 'History'),
     _Tab(
-      icon: Icons.settings_outlined,
-      activeIcon: Icons.settings,
-      label: 'Settings',
+      icon: Icons.route_outlined,
+      activeIcon: Icons.route,
+      label: 'Journeys',
+    ),
+    _Tab(
+      icon: Icons.bookmark_border,
+      activeIcon: Icons.bookmark,
+      label: 'Saved',
     ),
   ];
 

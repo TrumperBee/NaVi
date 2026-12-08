@@ -130,31 +130,37 @@ class ActiveNavPanel extends StatelessWidget {
   /// Ending a journey is destructive, so it always passes through a confirm
   /// dialog before [onEndTrip] runs.
   Future<void> _confirmEnd(BuildContext context) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('End this journey?'),
-        content: const Text('Navigation will stop and your progress will not '
-            'be saved as a completed journey.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Keep going'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: FilledButton.styleFrom(
-              backgroundColor: ActiveNavTheme.red,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('End Journey'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) onEndTrip();
+    if (await confirmEndJourney(context)) onEndTrip();
   }
+}
+
+/// The one End Journey confirmation, shared by the panel button and the system
+/// back gesture so a trip can never be left without the same warning.
+Future<bool> confirmEndJourney(BuildContext context) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: const Text('End this journey?'),
+      content: const Text('Navigation will stop and your progress will not '
+          'be saved as a completed journey.'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Keep going'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          style: FilledButton.styleFrom(
+            backgroundColor: ActiveNavTheme.red,
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('End Journey'),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
 }
 
 class _Handle extends StatelessWidget {
